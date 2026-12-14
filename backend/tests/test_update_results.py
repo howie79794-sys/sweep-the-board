@@ -78,7 +78,7 @@ class AssetFreshnessTests(unittest.TestCase):
             "Session": object, "Dict": dict, "date": date, "timedelta": timedelta,
             "get_beijing_time": lambda: datetime(2026, 11, 10, 16),
             "BASELINE_DATE": self.today, "Asset": self.asset_model, "MarketData": MagicMock(),
-            "is_trading_hours": lambda: False, "fetch_asset_data": self.provider,
+            "sync_events": MagicMock(), "is_trading_hours": lambda: False, "fetch_asset_data": self.provider,
             "live_quote": lambda *args: (None, "pending"),
             "json": json, "math": math, "traceback": MagicMock(), "print": MagicMock(),
         })

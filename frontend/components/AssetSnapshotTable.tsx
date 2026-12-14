@@ -1,5 +1,7 @@
 "use client"
 
+import { HoldingCells } from "@/components/HoldingCells"
+
 import { useState } from "react"
 import { useSnapshot } from "@/lib/hooks"
 import { formatPercent, formatNumber, cn, getChangeColor } from "@/lib/utils"
@@ -7,7 +9,9 @@ import { UserAvatar } from "@/components/UserAvatar"
 import { StabilityTooltip } from "@/components/StabilityTooltip"
 import { TableSkeleton } from "@/components/ui/skeleton"
 
-interface SnapshotData {
+import type { HoldingDetails } from "@/types"
+
+interface SnapshotData extends HoldingDetails {
   asset_id: number
   code: string
   name: string
@@ -150,7 +154,7 @@ export function AssetSnapshotTable({
     <div className={cn("w-full overflow-x-auto", className)}>
       <div className="mb-4">
         <h3 className="text-lg font-semibold">核心资产明细表</h3>
-        <p className="mt-1 text-sm text-muted-foreground">基准价为 2026 年 1 月 5 日不复权收盘价。累计涨跌幅只比较单价，不计分红和送转股；盘中显示最新价。</p>
+        <p className="mt-1 text-sm text-muted-foreground">从 2026 年 1 月 5 日收盘起持有，按送转后股数 × 最新价加税前现金计算收益。价格涨跌仅供参考。点击股数可查看分配明细。</p>
       </div>
       <table className="w-full min-w-[900px] border-collapse">
         <thead>
@@ -180,7 +184,7 @@ export function AssetSnapshotTable({
               className="border p-2 text-left font-bold cursor-pointer hover:bg-gray-200"
               onClick={() => handleSort("daily_change_rate")}
             >
-              涨跌幅
+              单日收益率
               {sortField === "daily_change_rate" && (
                 <span className="ml-1">{sortDirection === "asc" ? "↑" : "↓"}</span>
               )}
@@ -207,11 +211,13 @@ export function AssetSnapshotTable({
               className="border p-2 text-left font-bold cursor-pointer hover:bg-gray-200"
               onClick={() => handleSort("change_rate")}
             >
-              累计价格涨跌幅
+              持有收益率（排名）
               {sortField === "change_rate" && (
                 <span className="ml-1">{sortDirection === "asc" ? "↑" : "↓"}</span>
               )}
             </th>
+            <th className="border p-2 text-left">价格涨跌（参考）</th>
+            <th className="border p-2 text-left">每股持有结果（税前）</th>
             <th
               className="border p-2 text-left font-bold cursor-pointer hover:bg-gray-200"
               onClick={() => handleSort("stability_score")}
@@ -282,6 +288,7 @@ export function AssetSnapshotTable({
                 <td className={`border p-2 ${changeRateColor}`}>
                   {formatPercent(item.change_rate)}
                 </td>
+                <HoldingCells item={item} />
                 <td className={`border p-2 ${stabilityColor}`}>
                   <StabilityTooltip
                     stabilityScore={item.stability_score}

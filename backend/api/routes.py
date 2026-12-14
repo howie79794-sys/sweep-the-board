@@ -16,6 +16,7 @@ from database.config import get_db
 from database.models import User, Asset, MarketData, Ranking, PKPool, PKPoolAsset
 from services.market_data import update_asset_data, update_all_assets_data, get_latest_trading_date, calculate_stability_metrics, custom_update_asset_data, compute_stability_from_prices
 from services.live_quotes import pause_reason
+from services.returns import holding, ledger
 from services.market_data import get_beijing_time
 from services.ranking import save_rankings, get_or_set_baseline_price, calculate_weekly_rankings, get_weekly_baseline_date, get_beijing_date
 from services.storage import upload_avatar_file, delete_avatar, normalize_avatar_url
@@ -797,24 +798,16 @@ async def get_pk_pool_detail(
             MarketData.date <= end_date_obj
         ).order_by(MarketData.date.asc()).all()
 
-        baseline_price = asset.baseline_price
-        if not baseline_price:
-            baseline_data = db.query(MarketData).filter(
-                MarketData.asset_id == asset.id,
-                MarketData.date == baseline_date_obj
-            ).first()
-            if baseline_data:
-                baseline_price = baseline_data.close_price
+        baseline_price = get_or_set_baseline_price(asset, db)
 
         data_points = []
         for md in market_data_list:
-            change_rate = None
-            if baseline_price and baseline_price > 0:
-                change_rate = ((md.close_price - baseline_price) / baseline_price) * 100
+            metrics = holding(ledger(db), asset.code, baseline_date_obj, md.date, baseline_price, md.close_price)
             data_points.append({
                 "date": md.date.isoformat(),
                 "close_price": md.close_price,
-                "change_rate": change_rate,
+                "change_rate": metrics["change_rate"],
+                "price_change_rate": metrics["price_change_rate"],
                 "pe_ratio": md.pe_ratio if md.pe_ratio is not None else 0.0,
                 "pb_ratio": md.pb_ratio if md.pb_ratio is not None else 0.0,
                 "market_cap": md.market_cap if md.market_cap is not None else 0.0,
@@ -846,12 +839,12 @@ async def get_pk_pool_detail(
             MarketData.date == baseline_date_obj
         ).first()
 
-        baseline_price = baseline_data.close_price if baseline_data else asset.baseline_price
+        baseline_price = baseline_data.close_price if baseline_data else baseline_price
         baseline_pe_ratio = baseline_data.pe_ratio if baseline_data and baseline_data.pe_ratio is not None else None
 
-        change_rate = None
-        if latest_data and baseline_price and baseline_price > 0:
-            change_rate = ((latest_data.close_price - baseline_price) / baseline_price) * 100
+        metrics = holding(ledger(db), asset.code, baseline_date_obj,
+                          latest_data.date if latest_data else None, baseline_price,
+                          latest_data.close_price if latest_data else None)
 
         yesterday_data = db.query(MarketData).filter(
             MarketData.asset_id == asset.id,
@@ -861,7 +854,8 @@ async def get_pk_pool_detail(
         yesterday_close_price = yesterday_data.close_price if yesterday_data else None
         daily_change_rate = None
         if latest_data and yesterday_close_price and yesterday_close_price > 0:
-            daily_change_rate = ((latest_data.close_price - yesterday_close_price) / yesterday_close_price) * 100
+            daily_change_rate = holding(ledger(db), asset.code, yesterday_data.date, latest_data.date,
+                                            yesterday_close_price, latest_data.close_price)["change_rate"]
 
         pe_ratio = latest_data.pe_ratio if latest_data and latest_data.pe_ratio is not None else None
         pb_ratio = latest_data.pb_ratio if latest_data and latest_data.pb_ratio is not None else None
@@ -899,7 +893,7 @@ async def get_pk_pool_detail(
             "daily_change_rate": daily_change_rate,
             "latest_market_cap": market_cap,
             "eps_forecast": eps_forecast,
-            "change_rate": change_rate,
+            **metrics,
             "pe_ratio": pe_ratio,
             "pb_ratio": pb_ratio,
             "baseline_pe_ratio": baseline_pe_ratio,
@@ -973,6 +967,9 @@ async def get_asset_data(
             "asset_id": data.asset_id,
             "date": data.date.isoformat(),
             "close_price": data.close_price,
+            **holding(ledger(db), asset.code, date.fromisoformat(BASELINE_DATE), data.date,
+                      asset.baseline_price if asset.baseline_date == date.fromisoformat(BASELINE_DATE) else None,
+                      data.close_price),
             "volume": data.volume,
             "turnover_rate": data.turnover_rate,
             "pe_ratio": data.pe_ratio,
@@ -1387,10 +1384,9 @@ async def get_all_assets_chart_data(
                 "date": md.date.isoformat(),
                 "close_price": md.close_price,
             }
-            if baseline_price and baseline_price > 0:
-                data_point["change_rate"] = ((md.close_price - baseline_price) / baseline_price) * 100
-            else:
-                data_point["change_rate"] = None
+            metrics = holding(ledger(db), asset.code, baseline_date_obj, md.date, baseline_price, md.close_price)
+            data_point["change_rate"] = metrics["change_rate"]
+            data_point["price_change_rate"] = metrics["price_change_rate"]
             # 财务指标：数字 0 而非 null，保证前端 Tooltip 正常取值
             data_point["pe_ratio"] = md.pe_ratio if md.pe_ratio is not None else 0.0
             data_point["pb_ratio"] = md.pb_ratio if md.pb_ratio is not None else 0.0
@@ -1442,7 +1438,7 @@ async def get_weekly_chart_data(db: Session = Depends(get_db)):
     # 周一到周五全 5 天，无条件保留作为 X 轴
     week_dates = [current_monday + timedelta(days=i) for i in range(5)]
 
-    def _build_points(asset_id: int, baseline_price: Optional[float]) -> list:
+    def _build_points(asset_id: int, code: str, start: date, baseline_price: Optional[float]) -> list:
         """
         拼装数据点：始终生成「基准 + 周一~周五」共 6 个槽位。
         未来日期或缺数据的槽位 change_rate 设为 None，前端不连接。
@@ -1458,7 +1454,7 @@ async def get_weekly_chart_data(db: Session = Depends(get_db)):
                 MarketData.date == d
             ).first()
             if md and md.close_price is not None:
-                change_rate = ((md.close_price - baseline_price) / baseline_price) * 100
+                change_rate = holding(ledger(db), code, start, d, baseline_price, md.close_price)["change_rate"]
                 points.append({"date": d.isoformat(), "change_rate": round(change_rate, 4)})
             else:
                 # 历史日期但没数据 → null（让前端在此截断）
@@ -1484,7 +1480,7 @@ async def get_weekly_chart_data(db: Session = Depends(get_db)):
             baseline_price = monday_data.close_price if monday_data else None
 
         # 拿不到基准价也保留 5 个 null 占位，X 轴依然完整
-        data_points = _build_points(asset.id, baseline_price)
+        data_points = _build_points(asset.id, asset.code, baseline_data.date if baseline_data else current_monday, baseline_price)
 
         result.append({
             "asset_id": asset.id,
@@ -1556,14 +1552,15 @@ async def get_snapshot_data(db: Session = Depends(get_db)):
                 asset.baseline_price if asset.baseline_date == baseline_date_obj else None)
             baseline_pe_ratio = baseline_data.pe_ratio if baseline_data and baseline_data.pe_ratio is not None else None
 
-            change_rate = None
-            if latest_data and baseline_price and baseline_price > 0:
-                change_rate = ((latest_data.close_price - baseline_price) / baseline_price) * 100
+            metrics = holding(ledger(db), asset.code, baseline_date_obj,
+                              latest_data.date if latest_data else None, baseline_price,
+                              latest_data.close_price if latest_data else None)
 
             yesterday_close_price = yesterday_data.close_price if yesterday_data else None
             daily_change_rate = None
             if latest_data and yesterday_close_price and yesterday_close_price > 0:
-                daily_change_rate = ((latest_data.close_price - yesterday_close_price) / yesterday_close_price) * 100
+                daily_change_rate = holding(ledger(db), asset.code, yesterday_data.date, latest_data.date,
+                                            yesterday_close_price, latest_data.close_price)["change_rate"]
 
             pe_ratio = latest_data.pe_ratio if latest_data and latest_data.pe_ratio is not None else None
             pb_ratio = latest_data.pb_ratio if latest_data and latest_data.pb_ratio is not None else None
@@ -1571,7 +1568,8 @@ async def get_snapshot_data(db: Session = Depends(get_db)):
             eps_forecast = latest_data.eps_forecast if latest_data and latest_data.eps_forecast is not None else None
 
             # 稳健度：同一份内存数据直接计算（口径与单资产版一致）
-            prices = [float(m.close_price) for m in series if m.close_price is not None and m.close_price > 0]
+            prices = [holding(ledger(db), asset.code, baseline_date_obj, m.date, 1, m.close_price)["holding_value"]
+                      for m in series if m.date <= today and m.close_price and m.close_price > 0]
             stability_metrics = compute_stability_from_prices(prices)
 
             result.append({
@@ -1591,7 +1589,7 @@ async def get_snapshot_data(db: Session = Depends(get_db)):
                 "daily_change_rate": daily_change_rate,
                 "latest_market_cap": market_cap,
                 "eps_forecast": eps_forecast,
-                "change_rate": change_rate,
+                **metrics,
                 "pe_ratio": pe_ratio,
                 "pb_ratio": pb_ratio,
                 "baseline_pe_ratio": baseline_pe_ratio,
@@ -1662,25 +1660,25 @@ async def get_rankings(
     # 不再相信 rankings 表里存的快照值。
     # 历史 bug：用户排名 change_rate 曾被错误地存为"用户最强资产涨幅"，
     # 导致龙虎榜与明细表不一致（用户 ID=1 吴斯克为典型案例）。
-    def _live_change_rate(asset_obj, current_price_val):
-        baseline = asset_obj.baseline_price if asset_obj else None
-        if baseline is None or baseline == 0 or current_price_val is None:
-            return None
-        return ((current_price_val - baseline) / baseline) * 100
+    cutoff = target_date if ranking_date else get_beijing_date()
+    origin = date.fromisoformat(BASELINE_DATE)
+    core_ids = {r.asset_id for r in asset_rankings + user_rankings}
+    bases = {m.asset_id: m.close_price for m in db.query(MarketData).filter(
+        MarketData.asset_id.in_(core_ids), MarketData.date == origin).all()}
 
     # 加载关联数据，并获取当前价格
     asset_results = []
     for ranking in asset_rankings:
         # 获取最新市场数据（用于显示当前价格）
         latest_market_data = db.query(MarketData).filter(
-            MarketData.asset_id == ranking.asset_id
+            MarketData.asset_id == ranking.asset_id, MarketData.date <= cutoff,
+            MarketData.close_price > 0
         ).order_by(MarketData.date.desc()).first()
 
         current_price = latest_market_data.close_price if latest_market_data else None
-        # 实时重算 change_rate（防止 rankings 表里存了错误快照）
-        change_rate_live = _live_change_rate(ranking.asset, current_price)
-        if change_rate_live is None:
-            change_rate_live = ranking.change_rate  # 兜底：仍用旧值（如缺基准价）
+        base = bases.get(ranking.asset_id, ranking.asset.baseline_price if ranking.asset.baseline_date == origin else None)
+        metrics = holding(ledger(db), ranking.asset.code, origin,
+                          latest_market_data.date if latest_market_data else None, base, current_price)
 
         asset_results.append({
             "id": ranking.id,
@@ -1689,7 +1687,7 @@ async def get_rankings(
             "user_id": ranking.user_id,
             "asset_rank": ranking.asset_rank,
             "user_rank": ranking.user_rank,
-            "change_rate": change_rate_live,
+            **metrics,
             "current_price": current_price,
             "rank_type": ranking.rank_type,
             "created_at": ranking.created_at.isoformat() if ranking.created_at else None,
@@ -1700,7 +1698,7 @@ async def get_rankings(
                 "name": ranking.asset.name,
                 "asset_type": ranking.asset.asset_type,
                 "market": ranking.asset.market,
-                "baseline_price": ranking.asset.baseline_price,
+                "baseline_price": base,
                 "baseline_date": ranking.asset.baseline_date.isoformat() if ranking.asset.baseline_date else None,
                 "start_date": ranking.asset.start_date.isoformat() if ranking.asset.start_date else None,
                 "end_date": ranking.asset.end_date.isoformat() if ranking.asset.end_date else None,
@@ -1719,14 +1717,14 @@ async def get_rankings(
     for ranking in user_rankings:
         # 获取最新市场数据（用于显示当前价格）
         latest_market_data = db.query(MarketData).filter(
-            MarketData.asset_id == ranking.asset_id
+            MarketData.asset_id == ranking.asset_id, MarketData.date <= cutoff,
+            MarketData.close_price > 0
         ).order_by(MarketData.date.desc()).first()
 
         current_price = latest_market_data.close_price if latest_market_data else None
-        # 实时重算 change_rate（防止 rankings 表里存了错误快照）
-        change_rate_live = _live_change_rate(ranking.asset, current_price)
-        if change_rate_live is None:
-            change_rate_live = ranking.change_rate  # 兜底
+        base = bases.get(ranking.asset_id, ranking.asset.baseline_price if ranking.asset.baseline_date == origin else None)
+        metrics = holding(ledger(db), ranking.asset.code, origin,
+                          latest_market_data.date if latest_market_data else None, base, current_price)
 
         user_results.append({
             "id": ranking.id,
@@ -1735,7 +1733,7 @@ async def get_rankings(
             "user_id": ranking.user_id,
             "asset_rank": ranking.asset_rank,
             "user_rank": ranking.user_rank,
-            "change_rate": change_rate_live,
+            **metrics,
             "current_price": current_price,
             "rank_type": ranking.rank_type,
             "created_at": ranking.created_at.isoformat() if ranking.created_at else None,
@@ -1753,7 +1751,7 @@ async def get_rankings(
                 "name": ranking.asset.name,
                 "asset_type": ranking.asset.asset_type,
                 "market": ranking.asset.market,
-                "baseline_price": ranking.asset.baseline_price,
+                "baseline_price": base,
                 "baseline_date": ranking.asset.baseline_date.isoformat() if ranking.asset.baseline_date else None,
                 "start_date": ranking.asset.start_date.isoformat() if ranking.asset.start_date else None,
                 "end_date": ranking.asset.end_date.isoformat() if ranking.asset.end_date else None,
@@ -1774,6 +1772,8 @@ async def get_rankings(
         with_rate.sort(key=lambda r: r["change_rate"], reverse=True)
         for idx, r in enumerate(with_rate, start=1):
             r[rank_field] = idx
+        for r in without_rate:
+            r[rank_field] = None
         return with_rate + without_rate
 
     asset_results = _resort_and_reassign_rank(asset_results, "asset_rank")
@@ -1824,6 +1824,43 @@ async def get_weekly_rankings(db: Session = Depends(get_db)):
         raise HTTPException(status_code=500, detail=f"查询失败: {str(e)}")
 
 
+def _history_rows(db, selected):
+    """Reprice old ranking snapshots in batches without overwriting the audit trail."""
+    if not selected:
+        return []
+    days = {row.date for row in selected}
+    origin = date.fromisoformat(BASELINE_DATE)
+    records = db.query(Ranking).filter(Ranking.date.in_(days)).all()
+    assets = {a.id: a for a in db.query(Asset).all()}
+    prices = {}
+    for asset_id, day, close in db.query(MarketData.asset_id, MarketData.date, MarketData.close_price).filter(
+        MarketData.date.between(origin, max(days)), MarketData.close_price > 0
+    ).order_by(MarketData.date).all():
+        prices.setdefault(asset_id, []).append((day, close))
+    results, groups = {}, {}
+    book = ledger(db)
+    for row in records:
+        asset = assets.get(row.asset_id)
+        if not asset or not asset.is_core:
+            continue
+        series = prices.get(row.asset_id, [])
+        base = series[0][1] if series and series[0][0] == origin else (
+            asset.baseline_price if asset.baseline_date == origin else None)
+        day, price = next((p for p in reversed(series) if p[0] <= row.date), (None, None))
+        metrics = holding(book, asset.code, origin, day, base, price)
+        item = dict(id=row.id, date=row.date.isoformat(), asset_id=row.asset_id,
+                    user_id=row.user_id, asset_rank=None, user_rank=None,
+                    rank_type=row.rank_type, **metrics)
+        results[row.id] = item
+        if metrics["change_rate"] is not None:
+            groups.setdefault((row.date, row.rank_type), []).append(item)
+    for (_, kind), items in groups.items():
+        items.sort(key=lambda item: -item["change_rate"])
+        for rank, item in enumerate(items, 1):
+            item[kind] = rank
+    return [results[row.id] for row in selected if row.id in results]
+
+
 @router.get("/ranking/history", tags=["ranking"])
 async def get_ranking_history(
     asset_id: Optional[int] = None,
@@ -1832,7 +1869,7 @@ async def get_ranking_history(
     db: Session = Depends(get_db)
 ):
     """获取排名历史"""
-    query = db.query(Ranking)
+    query = db.query(Ranking).join(Asset).filter(Asset.is_core == True)
     
     if asset_id:
         query = query.filter(Ranking.asset_id == asset_id)
@@ -1841,20 +1878,7 @@ async def get_ranking_history(
     
     rankings = query.order_by(Ranking.date.desc()).limit(limit).all()
     
-    results = []
-    for ranking in rankings:
-        results.append({
-            "id": ranking.id,
-            "date": ranking.date.isoformat(),
-            "asset_id": ranking.asset_id,
-            "user_id": ranking.user_id,
-            "asset_rank": ranking.asset_rank,
-            "user_rank": ranking.user_rank,
-            "change_rate": ranking.change_rate,
-            "rank_type": ranking.rank_type
-        })
-    
-    return results
+    return _history_rows(db, rankings)
 
 
 @router.get("/ranking/users/{user_id}", tags=["ranking"])
@@ -1868,20 +1892,8 @@ async def get_user_ranking_history(
     if not user:
         raise HTTPException(status_code=404, detail="用户不存在")
     
-    rankings = db.query(Ranking).filter(
-        Ranking.user_id == user_id
+    rankings = db.query(Ranking).join(Asset).filter(
+        Asset.is_core == True, Ranking.user_id == user_id
     ).order_by(Ranking.date.desc()).limit(limit).all()
     
-    results = []
-    for ranking in rankings:
-        results.append({
-            "id": ranking.id,
-            "date": ranking.date.isoformat(),
-            "asset_id": ranking.asset_id,
-            "asset_rank": ranking.asset_rank,
-            "user_rank": ranking.user_rank,
-            "change_rate": ranking.change_rate,
-            "rank_type": ranking.rank_type
-        })
-    
-    return results
+    return _history_rows(db, rankings)
