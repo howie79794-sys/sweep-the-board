@@ -33,7 +33,7 @@ export default function AdminPage() {
   })
   const [updating, setUpdating] = useState(false)
   const [updateProgress, setUpdateProgress] = useState<{ completed: number; total: number } | null>(null)
-  const [toastMessage, setToastMessage] = useState<{ type: 'success' | 'error'; message: string } | null>(null)
+  const [toastMessage, setToastMessage] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null)
   const pollIntervalRef = useRef<NodeJS.Timeout | null>(null)
   const timeoutRef = useRef<NodeJS.Timeout | null>(null)
   const [showCustomUpdateModal, setShowCustomUpdateModal] = useState(false)
@@ -125,6 +125,11 @@ export default function AdminPage() {
       
       // 启动更新任务
       const response = await dataAPI.update()
+      if (response.status === 'skipped') {
+        setUpdating(false)
+        setToastMessage({ type: 'info', message: response.message })
+        return
+      }
       const taskId = response.task_id
 
       // Vercel 无状态运行模式会在同一次请求中完成任务并直接返回结果。
@@ -945,7 +950,8 @@ export default function AdminPage() {
         <div
           className={cn(
             "fixed bottom-4 right-4 px-6 py-4 rounded-lg shadow-lg z-50 max-w-md",
-            toastMessage.type === 'success' ? "bg-green-500 text-white" : "bg-red-500 text-white"
+            toastMessage.type === 'success' ? "bg-green-500 text-white" :
+              toastMessage.type === 'info' ? "bg-slate-700 text-white" : "bg-red-500 text-white"
           )}
         >
           <div className="flex items-center justify-between">

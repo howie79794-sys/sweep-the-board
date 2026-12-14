@@ -17,7 +17,8 @@ if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
 from database.config import SessionLocal  # noqa: E402
-from services.market_data import update_all_assets_data  # noqa: E402
+from services.market_data import update_all_assets_data, get_beijing_time  # noqa: E402
+from services.live_quotes import pause_reason
 from services.ranking import save_rankings  # noqa: E402
 
 
@@ -29,13 +30,20 @@ logger = logging.getLogger("scheduled-market-data-update")
 
 
 def main() -> int:
+    now = get_beijing_time()
+    pause = pause_reason(now)
+    if pause:
+        logger.info("SKIPPED: %s", pause)
+        return 0
     db = SessionLocal()
     try:
         logger.info("开始执行定时行情更新")
         result = update_all_assets_data(db, force=False)
 
         logger.info("开始保存当日排名")
-        save_rankings(date.today(), db)
+        if result.get("success") and not save_rankings(now.date(), db):
+            logger.error("排名保存失败")
+            return 1
 
         summary = {
             "total": result.get("total", 0),

@@ -249,7 +249,7 @@ export const dataAPI = {
     return fetchAPI<{
       task_id: string;
       message: string;
-      status: 'processing' | 'success' | 'partial' | 'failed';
+      status: 'processing' | 'success' | 'partial' | 'failed' | 'skipped';
       result?: any;
       error_msg?: string | null;
     }>('/api/data/update', {
