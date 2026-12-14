@@ -29,7 +29,7 @@ export function DragonTigerBoard({ className, initialData }: DragonTigerBoardPro
 
   if (isLoading && !rankings) {
     return (
-      <div className={cn("space-y-4", className)}>
+      <div className={cn("max-w-full space-y-4", className)}>
         <h2 className="text-2xl font-bold">核心资产龙虎榜</h2>
         <LeaderboardSkeleton />
       </div>
@@ -102,10 +102,9 @@ export function DragonTigerBoard({ className, initialData }: DragonTigerBoardPro
   const userRankingsWithAssets = rankings.user_rankings.filter(r => r.change_rate != null)
 
   return (
-    <div className={cn("space-y-4", className)}>
+    <div className={cn("max-w-full space-y-4", className)}>
       <h2 className="text-2xl font-bold">核心资产龙虎榜</h2>
-      <p className="text-sm text-muted-foreground">按持有收益率排名 · 2026-01-05 收盘买入，送转增加股数，税前分红保留现金、不再投资。盘中按最新价估算。</p>
-      <div className="flex flex-nowrap gap-3 justify-center overflow-x-auto pb-2">
+      <div className="flex flex-nowrap gap-3 overflow-x-auto pb-2">
         {userRankingsWithAssets.map((ranking) => {
           const rank = ranking.user_rank
           const isMedal = isTopThree(rank)
