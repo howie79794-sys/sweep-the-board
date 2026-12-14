@@ -1,5 +1,6 @@
 "use client"
 
+import styles from "./AssetSnapshotTable.module.css"
 import { HoldingCells } from "@/components/HoldingCells"
 
 import { useState } from "react"
@@ -42,7 +43,17 @@ function priceText(price: number | null, code: string) {
   return price.toFixed(/^(SH5|SZ15|5|15)/i.test(code) ? 3 : 2)
 }
 
-type SortField = "baseline_price" | "latest_close_price" | "market_cap" | "eps_forecast" | "change_rate" | "daily_change_rate" | "stability_score" | null
+const fields = {
+  change_rate: "持有收益率",
+  daily_change_rate: "单日收益率",
+  baseline_price: "基准价",
+  latest_close_price: "最新价",
+  latest_market_cap: "市值（亿元）",
+  eps_forecast: "EPS 预测",
+  stability_score: "稳健度",
+} as const
+
+type SortField = keyof typeof fields
 type SortDirection = "asc" | "desc"
 
 export function AssetSnapshotTable({
@@ -77,33 +88,8 @@ export function AssetSnapshotTable({
   }
 
   const sortedData = [...data].sort((a, b) => {
-    if (!sortField) return 0
-
-    let aValue: number | null = null
-    let bValue: number | null = null
-
-    if (sortField === "baseline_price") {
-      aValue = a.baseline_price
-      bValue = b.baseline_price
-    } else if (sortField === "latest_close_price") {
-      aValue = a.latest_close_price
-      bValue = b.latest_close_price
-    } else if (sortField === "market_cap") {
-      aValue = a.latest_market_cap
-      bValue = b.latest_market_cap
-    } else if (sortField === "eps_forecast") {
-      aValue = a.eps_forecast
-      bValue = b.eps_forecast
-    } else if (sortField === "change_rate") {
-      aValue = a.change_rate
-      bValue = b.change_rate
-    } else if (sortField === "daily_change_rate") {
-      aValue = a.daily_change_rate
-      bValue = b.daily_change_rate
-    } else if (sortField === "stability_score") {
-      aValue = a.stability_score
-      bValue = b.stability_score
-    }
+    const aValue = a[sortField]
+    const bValue = b[sortField]
 
     // 处理 null 值
     if (aValue === null && bValue === null) return 0
@@ -144,163 +130,95 @@ export function AssetSnapshotTable({
     )
   }
 
-  // 格式化市值（亿元，保留两位小数）
-  const formatMarketCap = (value: number | null | undefined): string => {
-    if (value === null || value === undefined) return "--"
-    return `${value.toFixed(2)} 亿元`
-  }
+  const sortable = (field: SortField) => (
+    <th scope="col" aria-sort={field === sortField ? (sortDirection === "asc" ? "ascending" : "descending") : undefined}>
+      <button type="button" aria-description="点击排序" onClick={() => handleSort(field)}>
+        {fields[field]}<span aria-hidden="true" />
+      </button>
+    </th>
+  )
 
   return (
-    <div className={cn("w-full overflow-x-auto", className)}>
-      <div className="mb-4">
-        <h3 className="text-lg font-semibold">核心资产明细表</h3>
-        <p className="mt-1 text-sm text-muted-foreground">从 2026 年 1 月 5 日收盘起持有，按送转后股数 × 最新价加税前现金计算收益。价格涨跌仅供参考。点击股数可查看分配明细。</p>
-      </div>
-      <table className="w-full min-w-[900px] border-collapse">
-        <thead>
-          <tr className="bg-gray-100">
-            <th className="border p-2 text-left font-bold">关联用户</th>
-            <th className="border p-2 text-left font-bold">股票代码</th>
-            <th className="border p-2 text-left font-bold">名称</th>
-            <th
-              className="border p-2 text-left font-bold cursor-pointer hover:bg-gray-200"
-              onClick={() => handleSort("baseline_price")}
-            >
-              基准价格
-              {sortField === "baseline_price" && (
-                <span className="ml-1">{sortDirection === "asc" ? "↑" : "↓"}</span>
-              )}
-            </th>
-            <th
-              className="border p-2 text-left font-bold cursor-pointer hover:bg-gray-200"
-              onClick={() => handleSort("latest_close_price")}
-            >
-              最新价 / 行情日期
-              {sortField === "latest_close_price" && (
-                <span className="ml-1">{sortDirection === "asc" ? "↑" : "↓"}</span>
-              )}
-            </th>
-            <th
-              className="border p-2 text-left font-bold cursor-pointer hover:bg-gray-200"
-              onClick={() => handleSort("daily_change_rate")}
-            >
-              单日收益率
-              {sortField === "daily_change_rate" && (
-                <span className="ml-1">{sortDirection === "asc" ? "↑" : "↓"}</span>
-              )}
-            </th>
-            <th
-              className="border p-2 text-left font-bold cursor-pointer hover:bg-gray-200"
-              onClick={() => handleSort("market_cap")}
-            >
-              最新总市值（亿元）
-              {sortField === "market_cap" && (
-                <span className="ml-1">{sortDirection === "asc" ? "↑" : "↓"}</span>
-              )}
-            </th>
-            <th
-              className="border p-2 text-left font-bold cursor-pointer hover:bg-gray-200"
-              onClick={() => handleSort("eps_forecast")}
-            >
-              EPS 预测
-              {sortField === "eps_forecast" && (
-                <span className="ml-1">{sortDirection === "asc" ? "↑" : "↓"}</span>
-              )}
-            </th>
-            <th
-              className="border p-2 text-left font-bold cursor-pointer hover:bg-gray-200"
-              onClick={() => handleSort("change_rate")}
-            >
-              持有收益率（排名）
-              {sortField === "change_rate" && (
-                <span className="ml-1">{sortDirection === "asc" ? "↑" : "↓"}</span>
-              )}
-            </th>
-            <th className="border p-2 text-left">价格涨跌（参考）</th>
-            <th className="border p-2 text-left">每股持有结果（税前）</th>
-            <th
-              className="border p-2 text-left font-bold cursor-pointer hover:bg-gray-200"
-              onClick={() => handleSort("stability_score")}
-            >
-              稳健度
-              {sortField === "stability_score" && (
-                <span className="ml-1">{sortDirection === "asc" ? "↑" : "↓"}</span>
-              )}
-            </th>
-          </tr>
-        </thead>
-        <tbody>
-          {sortedData.map((item) => {
-            // 累计收益颜色：A股惯例（红涨绿跌），调用统一工具函数
-            // 注意：原逻辑中 0 值显示为红色（与 getChangeColor 略有不同），保留对 0 的特殊处理
-            const changeRateColor = item.change_rate === 0
-              ? "text-red-600"
-              : getChangeColor(item.change_rate)
+    <div className={cn("w-full", className)}>
+      <h3 className="text-lg font-semibold">核心资产明细表</h3>
+      <p className="mt-1 mb-4 text-sm leading-6 text-muted-foreground">
+        按持有收益率排名。以 2026 年 1 月 5 日收盘价为基准，计入送转股和税前现金分红，分红不再投资。盘中按最新价估算，价格涨跌仅供参考。点击股数查看分配明细。
+      </p>
+      <div className={styles.scroll} role="region" aria-labelledby="assets-caption" tabIndex={0}>
+        <table className={styles.table}>
+          <caption id="assets-caption" className="sr-only">核心资产明细表</caption>
+          <thead>
+            <tr>
+              <th scope="col">用户</th>
+              <th scope="col">资产</th>
+              {sortable("change_rate")}
+              {sortable("daily_change_rate")}
+              {sortable("baseline_price")}
+              {sortable("latest_close_price")}
+              <th scope="col">价格涨跌</th>
+              <th scope="col">每股持有结果</th>
+              {sortable("latest_market_cap")}
+              {sortable("eps_forecast")}
+              {sortable("stability_score")}
+            </tr>
+          </thead>
+          <tbody>
+            {sortedData.map((item) => {
+              // 累计收益颜色：A股惯例（红涨绿跌），调用统一工具函数
+              // 注意：原逻辑中 0 值显示为红色（与 getChangeColor 略有不同），保留对 0 的特殊处理
+              const changeRateColor = item.change_rate === 0
+                ? "text-red-600"
+                : getChangeColor(item.change_rate)
 
-            // 涨跌幅颜色
-            const dailyChangeRateColor = item.daily_change_rate === 0
-              ? "text-red-600"
-              : getChangeColor(item.daily_change_rate)
-            
-            // 稳健度颜色：>80分绿色，60-80分黄色，<60分红色
-            const stabilityColor = 
-              item.stability_score !== null && item.stability_score > 80 
-                ? "text-green-600" 
-                : item.stability_score !== null && item.stability_score >= 60 
-                ? "text-yellow-600" 
-                : "text-red-600"
-            
-            return (
-              <tr key={item.asset_id} className="hover:bg-gray-50">
-                <td className="border p-2">
-                  <div className="flex items-center gap-2">
-                    <UserAvatar 
-                      user={{
-                        id: item.user.id,
-                        name: item.user.name,
-                        avatar_url: item.user.avatar_url || undefined,
-                        created_at: "",
-                        is_active: true
-                      }} 
-                      size="sm" 
+              // 涨跌幅颜色
+              const dailyChangeRateColor = item.daily_change_rate === 0
+                ? "text-red-600"
+                : getChangeColor(item.daily_change_rate)
+
+              // 稳健度颜色：>80分绿色，60-80分黄色，<60分红色
+              const stabilityColor =
+                item.stability_score !== null && item.stability_score > 80
+                  ? "text-green-600"
+                  : item.stability_score !== null && item.stability_score >= 60
+                  ? "text-yellow-600"
+                  : "text-red-600"
+
+              return (
+                <tr key={item.asset_id}>
+                  <th scope="row">
+                    <div className="flex items-center gap-2">
+                      <UserAvatar user={{ ...item.user, avatar_url: item.user.avatar_url ?? undefined, created_at: "", is_active: true }} size="sm" />
+                      {item.user.name}
+                    </div>
+                  </th>
+                  <td>
+                    <div className="font-medium">{item.name}</div>
+                    <div className="text-xs text-muted-foreground">{item.code}</div>
+                  </td>
+                  <td className={cn("font-bold", changeRateColor)}>{formatPercent(item.change_rate)}</td>
+                  <td className={dailyChangeRateColor}>{formatPercent(item.daily_change_rate)}</td>
+                  <td>{priceText(item.baseline_price, item.code)}</td>
+                  <td>
+                    {priceText(item.latest_close_price, item.code)}
+                    <div className="text-xs text-muted-foreground">{item.latest_date ?? "暂无行情"}</div>
+                  </td>
+                  <HoldingCells item={item} />
+                  <td>{item.latest_market_cap?.toFixed(2) ?? "--"}</td>
+                  <td>{formatNumber(item.eps_forecast)}</td>
+                  <td className={stabilityColor}>
+                    <StabilityTooltip
+                      stabilityScore={item.stability_score}
+                      annualVolatility={item.annual_volatility}
+                      dailyReturns={item.daily_returns || []}
                     />
-                    <span>{item.user.name}</span>
-                  </div>
-                </td>
-                <td className="border p-2">{item.code}</td>
-                <td className="border p-2">{item.name}</td>
-                <td className="border p-2">
-                  {priceText(item.baseline_price, item.code)}
-                </td>
-                <td className="border p-2">
-                  {priceText(item.latest_close_price, item.code)}
-                  <div className="text-xs text-muted-foreground whitespace-nowrap">{item.latest_date ?? "暂无行情"}</div>
-                </td>
-                <td className={`border p-2 ${dailyChangeRateColor}`}>
-                  {item.daily_change_rate !== null ? formatPercent(item.daily_change_rate) : "--"}
-                </td>
-                <td className="border p-2">
-                  {formatMarketCap(item.latest_market_cap)}
-                </td>
-                <td className="border p-2">
-                  {formatNumber(item.eps_forecast)}
-                </td>
-                <td className={`border p-2 ${changeRateColor}`}>
-                  {formatPercent(item.change_rate)}
-                </td>
-                <HoldingCells item={item} />
-                <td className={`border p-2 ${stabilityColor}`}>
-                  <StabilityTooltip
-                    stabilityScore={item.stability_score}
-                    annualVolatility={item.annual_volatility}
-                    dailyReturns={item.daily_returns || []}
-                  />
-                </td>
-              </tr>
-            )
-          })}
-        </tbody>
-      </table>
+                  </td>
+                </tr>
+              )
+            })}
+          </tbody>
+        </table>
+      </div>
+      <p role="status" className="sr-only">{fields[sortField]}，{sortDirection === "asc" ? "升序" : "降序"}</p>
     </div>
   )
 }

@@ -1,0 +1,73 @@
+.scroll {
+  overflow: auto;
+  max-block-size: 80vh;
+  container-type: inline-size;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+
+.table {
+  --pad: 0.5625rem;
+  width: 100%;
+  min-inline-size: 58rem;
+  border-collapse: separate;
+  border-spacing: 0;
+  white-space: nowrap;
+  font-size: 0.875rem;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.table thead {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  background: #f5f7fb;
+  color: #475569;
+  font-size: 0.8125rem;
+}
+
+.table th, .table td {
+  padding: 0.625rem var(--pad);
+  border: 0;
+  border-bottom: 1px solid #e8edf3;
+  text-align: inherit;
+}
+
+.table tr:last-child > :is(td, th[scope="row"]) { border-bottom: 0; }
+.table th { font-weight: 600; }
+.table tr > :nth-child(-n+2) { text-align: left; }
+.table tr > :first-child {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: inherit;
+  box-shadow: 1px 0 #e8edf3;
+}
+.table thead tr { background: #f5f7fb; }
+.table tbody tr { background: white; }
+.table tbody tr:hover { background: #f8fafc; }
+.table tbody td:nth-child(3) { background: rgb(37 99 235 / 4%); }
+.table th:has(button) { padding: 0; }
+.table button {
+  width: 100%;
+  min-height: 44px;
+  padding-inline: var(--pad);
+  text-align: right;
+}
+.table th[aria-sort], .table button:hover { color: #1d4ed8; background: #edf4ff; }
+.table button:focus-visible { outline: 2px solid #2563eb; outline-offset: -2px; }
+.table th[aria-sort="ascending"] span::after { content: " ↑"; }
+.table th[aria-sort="descending"] span::after { content: " ↓"; }
+.table summary { line-height: 1.75rem; }
+.table details li { white-space: normal; overflow-wrap: anywhere; }
+.table td:last-child { white-space: normal; }
+.table td:last-child [class~="absolute"] { white-space: normal; width: 230px; }
+.table td:last-child > div { white-space: nowrap; text-align: left; }
+
+@container (width < 68rem) {
+  .table { --pad: 0.4375rem; }
+}
+@container (width < 32rem) {
+  .table th[scope="row"] > div > :first-child { display: none; }
+}
