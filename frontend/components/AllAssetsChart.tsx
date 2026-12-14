@@ -306,7 +306,7 @@ export function AllAssetsChart({
       <div className="mb-4">
         <h3 className="text-lg font-semibold">
           {showChangeRate
-            ? "年度收益率追踪图"
+            ? "年度持有收益率（含分红送转）"
             : "股价对数趋势分析图 (Log-Scale)"}
         </h3>
       </div>

@@ -79,8 +79,7 @@ export function AssetChart({
 
       if (baselinePrice > 0 && showChangeRate) {
         const formatted = weekdayData.map((item: any) => {
-          const changeRate =
-            ((item.close_price - baselinePrice) / baselinePrice) * 100
+          const changeRate = item.change_rate ?? null
           return {
             originalDate: item.date,
             date: formatChartAxisDate(item.date),
@@ -176,7 +175,7 @@ export function AssetChart({
           <YAxis
             yAxisId="left"
             label={{
-              value: showChangeRate ? "涨跌幅 (%)" : "价格 (元)",
+              value: showChangeRate ? "持有收益率 (%)" : "价格 (元)",
               angle: -90,
               position: "insideLeft",
             }}
@@ -200,7 +199,7 @@ export function AssetChart({
               type="monotone"
               dataKey="changeRate"
               stroke="#8884d8"
-              name="涨跌幅"
+              name="持有收益率"
               strokeWidth={2}
             />
           ) : (

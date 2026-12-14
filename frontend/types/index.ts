@@ -141,7 +141,14 @@ export interface PKPoolChartAsset {
   }>;
 }
 
-export interface PKPoolSnapshot {
+export interface HoldingDetails {
+  price_change_rate?: number | null
+  share_factor?: number
+  cash_per_original?: number
+  distributions?: { date: string; cash: number; bonus: number; transfer: number }[]
+}
+
+export interface PKPoolSnapshot extends HoldingDetails {
   asset_id: number;
   code: string;
   name: string;

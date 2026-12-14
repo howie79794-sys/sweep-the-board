@@ -1,5 +1,7 @@
 "use client"
 
+import { HoldingCells } from "@/components/HoldingCells"
+
 import { useMemo, useState } from "react"
 import { formatPercent, formatNumber, cn, getChangeColor } from "@/lib/utils"
 import { UserAvatar } from "@/components/UserAvatar"
@@ -119,7 +121,7 @@ export function AssetDetailTable({ data, className }: AssetDetailTableProps) {
               className="border p-2 text-left font-bold cursor-pointer hover:bg-gray-200"
               onClick={() => handleSort("daily_change_rate")}
             >
-              涨跌幅
+              单日收益率
               {sortField === "daily_change_rate" && (
                 <span className="ml-1">{sortDirection === "asc" ? "↑" : "↓"}</span>
               )}
@@ -146,11 +148,13 @@ export function AssetDetailTable({ data, className }: AssetDetailTableProps) {
               className="border p-2 text-left font-bold cursor-pointer hover:bg-gray-200"
               onClick={() => handleSort("change_rate")}
             >
-              累计收益
+              持有收益率（排名）
               {sortField === "change_rate" && (
                 <span className="ml-1">{sortDirection === "asc" ? "↑" : "↓"}</span>
               )}
             </th>
+            <th className="border p-2 text-left">价格涨跌（参考）</th>
+            <th className="border p-2 text-left">每股持有结果（税前）</th>
             <th
               className="border p-2 text-left font-bold cursor-pointer hover:bg-gray-200"
               onClick={() => handleSort("stability_score")}
@@ -209,6 +213,7 @@ export function AssetDetailTable({ data, className }: AssetDetailTableProps) {
                 <td className={`border p-2 ${changeRateColor}`}>
                   {item.change_rate !== null ? formatPercent(item.change_rate) : "--"}
                 </td>
+                <HoldingCells item={item} />
                 <td className={`border p-2 ${stabilityColor}`}>
                   <StabilityTooltip
                     stabilityScore={item.stability_score}

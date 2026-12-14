@@ -99,11 +99,12 @@ export function DragonTigerBoard({ className, initialData }: DragonTigerBoardPro
   }
 
   // 用户排名已经包含资产信息
-  const userRankingsWithAssets = rankings.user_rankings
+  const userRankingsWithAssets = rankings.user_rankings.filter(r => r.change_rate != null)
 
   return (
     <div className={cn("space-y-4", className)}>
       <h2 className="text-2xl font-bold">核心资产龙虎榜</h2>
+      <p className="text-sm text-muted-foreground">按持有收益率排名 · 2026-01-05 收盘买入，送转增加股数，税前分红保留现金、不再投资。盘中按最新价估算。</p>
       <div className="flex flex-nowrap gap-3 justify-center overflow-x-auto pb-2">
         {userRankingsWithAssets.map((ranking) => {
           const rank = ranking.user_rank
@@ -174,9 +175,9 @@ export function DragonTigerBoard({ className, initialData }: DragonTigerBoardPro
               )}
 
               {/* 资产价格 */}
-              {(ranking as any).current_price !== undefined && (
+              {(ranking as any).current_price != null && (
                 <div className="text-sm font-bold mb-1">
-                  ¥{((ranking as any).current_price as number).toFixed(2)}
+                  ¥{((ranking as any).current_price as number).toFixed(/^(SH5|SZ15|5|15)/i.test(ranking.asset?.code ?? "") ? 3 : 2)}
                 </div>
               )}
 

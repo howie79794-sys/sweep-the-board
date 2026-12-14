@@ -8,6 +8,7 @@ import time
 
 from database.models import Asset, MarketData, Ranking, User
 from config import BASELINE_DATE
+from services.returns import holding, ledger
 
 
 def get_beijing_date() -> date:
@@ -90,7 +91,7 @@ def calculate_asset_rankings(target_date: date, db: Session) -> List[Dict]:
         baseline_price = get_or_set_baseline_price(asset, db)
         current_price = market_data.close_price
         
-        if baseline_price is None or baseline_price == 0:
+        if not baseline_price or baseline_price <= 0 or not market_data.close_price or market_data.close_price <= 0 or market_data.date < date.fromisoformat(BASELINE_DATE):
             # 缺少基准价，但仍然包含资产，显示当前价格
             rankings_without_rate.append({
                 "asset_id": asset.id,
@@ -105,7 +106,8 @@ def calculate_asset_rankings(target_date: date, db: Session) -> List[Dict]:
             })
         else:
             # 有基准价，计算涨跌幅
-            change_rate = calculate_change_rate(current_price, baseline_price)
+            change_rate = holding(ledger(db), asset.code, date.fromisoformat(BASELINE_DATE),
+                                  market_data.date, baseline_price, market_data.close_price)["change_rate"]
             rankings_with_rate.append({
                 "asset_id": asset.id,
                 "user_id": asset.user_id,
@@ -179,10 +181,11 @@ def calculate_user_rankings(target_date: date, db: Session) -> List[Dict]:
                 continue
 
             baseline_price = get_or_set_baseline_price(asset, db)
-            if baseline_price is None or baseline_price == 0:
+            if not baseline_price or baseline_price <= 0 or not market_data.close_price or market_data.close_price <= 0 or market_data.date < date.fromisoformat(BASELINE_DATE):
                 continue
 
-            change_rate = calculate_change_rate(market_data.close_price, baseline_price)
+            change_rate = holding(ledger(db), asset.code, date.fromisoformat(BASELINE_DATE),
+                                  market_data.date, baseline_price, market_data.close_price)["change_rate"]
             has_any_rate = True
 
             # 核心资产：直接锁定（一人一心，理论上只有一个）
@@ -230,25 +233,11 @@ def calculate_user_rankings(target_date: date, db: Session) -> List[Dict]:
     return result
 
 
-def get_asset_weekly_baseline_price(asset_id: int, baseline_date: date, db: Session) -> Optional[float]:
-    """
-    获取资产在基准日（或基准日之前最近有效交易日）的收盘价
-    用于自然周榜单的基准价计算
-    """
-    baseline_data = db.query(MarketData).filter(
-        MarketData.asset_id == asset_id,
-        MarketData.date <= baseline_date
-    ).order_by(MarketData.date.desc()).first()
-    if baseline_data:
-        return baseline_data.close_price
-    return None
-
-
 def calculate_weekly_rankings(db: Session) -> List[Dict]:
     """
     计算自然周榜单（核心资产本周表现）
     基准价：上周五（或最近有效交易日）收盘价
-    收益率 = (现价 - 基准价) / 基准价
+    收益率按本周送转后的持股市值与税前现金合计计算
     返回按涨跌幅降序排列的列表
     """
     baseline_date = get_weekly_baseline_date()
@@ -264,7 +253,11 @@ def calculate_weekly_rankings(db: Session) -> List[Dict]:
 
     results = []
     for asset in assets:
-        baseline_price = get_asset_weekly_baseline_price(asset.id, baseline_date, db)
+        baseline = db.query(MarketData).filter(
+            MarketData.asset_id == asset.id, MarketData.date <= baseline_date,
+            MarketData.close_price > 0
+        ).order_by(MarketData.date.desc()).first()
+        baseline_price = baseline.close_price if baseline else None
         if baseline_price is None or baseline_price <= 0:
             continue
 
@@ -276,7 +269,10 @@ def calculate_weekly_rankings(db: Session) -> List[Dict]:
             continue
 
         current_price = current_data.close_price
-        change_rate = ((current_price - baseline_price) / baseline_price) * 100
+        if current_data.date < baseline.date:
+            continue
+        change_rate = holding(ledger(db), asset.code, baseline.date, current_data.date,
+                              baseline_price, current_price)["change_rate"]
 
         results.append({
             "asset_id": asset.id,
@@ -285,7 +281,7 @@ def calculate_weekly_rankings(db: Session) -> List[Dict]:
             "change_rate": change_rate,
             "current_price": current_price,
             "baseline_price": baseline_price,
-            "baseline_date": baseline_date.isoformat(),
+            "baseline_date": baseline.date.isoformat(),
             "user": {
                 "id": asset.user.id,
                 "name": asset.user.name,

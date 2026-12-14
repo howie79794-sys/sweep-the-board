@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from database.models import Asset, MarketData
 from config import BASELINE_DATE
 from services.live_quotes import live_quote
+from services.returns import holding, ledger, sync_events
 from services._resilience import with_retry, ExternalAPIError
 
 logger = logging.getLogger(__name__)
@@ -2626,6 +2627,8 @@ def update_asset_data(asset_id: int, db: Session, force: bool = False) -> Dict:
     
     # 提交所有更改
     try:
+        if today_updated and not today_is_temporary:
+            sync_events(db, asset, today)
         db.commit()
         total_count = new_data_count + filled_metrics_count
         
@@ -2846,9 +2849,11 @@ def calculate_stability_metrics(asset_id: int, db: Session) -> Dict:
         
         # 提取收盘价，过滤无效值
         prices = []
+        asset = db.get(Asset, asset_id)
         for md in market_data_list:
             if md.close_price is not None and md.close_price > 0:
-                prices.append(float(md.close_price))
+                prices.append(holding(ledger(db), asset.code, baseline_date_obj,
+                                      md.date, 1, md.close_price)["holding_value"])
         
         # 纯计算委托给公共函数（单资产/批量共用同一套口径）
         return compute_stability_from_prices(prices)
