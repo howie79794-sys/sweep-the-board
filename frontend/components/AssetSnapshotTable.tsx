@@ -18,7 +18,7 @@ interface SnapshotData {
   }
   baseline_price: number | null
   baseline_date: string
-  latest_date: string
+  latest_date: string | null
   latest_close_price: number | null
   yesterday_close_price: number | null
   daily_change_rate: number | null
@@ -165,7 +165,7 @@ export function AssetSnapshotTable({
               className="border p-2 text-left font-bold cursor-pointer hover:bg-gray-200"
               onClick={() => handleSort("latest_close_price")}
             >
-              最新收盘价
+              最新价 / 行情日期
               {sortField === "latest_close_price" && (
                 <span className="ml-1">{sortDirection === "asc" ? "↑" : "↓"}</span>
               )}
@@ -262,6 +262,7 @@ export function AssetSnapshotTable({
                 </td>
                 <td className="border p-2">
                   {formatNumber(item.latest_close_price)}
+                  <div className="text-xs text-muted-foreground whitespace-nowrap">{item.latest_date ?? "暂无行情"}</div>
                 </td>
                 <td className={`border p-2 ${dailyChangeRateColor}`}>
                   {item.daily_change_rate !== null ? formatPercent(item.daily_change_rate) : "--"}

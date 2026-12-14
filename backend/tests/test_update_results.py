@@ -79,6 +79,7 @@ class AssetFreshnessTests(unittest.TestCase):
             "get_beijing_time": lambda: datetime(2026, 11, 10, 16),
             "BASELINE_DATE": self.today, "Asset": self.asset_model, "MarketData": MagicMock(),
             "is_trading_hours": lambda: False, "fetch_asset_data": self.provider,
+            "live_quote": lambda *args: (None, "pending"),
             "json": json, "math": math, "traceback": MagicMock(), "print": MagicMock(),
         })
 
@@ -90,6 +91,12 @@ class AssetFreshnessTests(unittest.TestCase):
         self.db.add.assert_called_once()
         self.db.commit.assert_called_once()
         self.assertIsNone(self.provider.call_args.kwargs["db"])
+
+    def test_intraday_uses_dated_quote_first(self):
+        self.update.__globals__.update(is_trading_hours=lambda: True,
+            live_quote=lambda *args: ({"date": self.today, "close_price": 103}, "updated"))
+        self.assertTrue(self.update(1, self.db)["success"])
+        self.provider.assert_not_called()
 
     def test_empty_response_does_not_copy_old_price_to_today(self):
         self.provider.return_value = []
@@ -128,6 +135,8 @@ class ScheduledExitTests(unittest.TestCase):
             with self.subTest(total=total, success=success):
                 db = MagicMock()
                 main = load_function("scripts/update_scheduled.py", "main", {
+                    "get_beijing_time": lambda: datetime(2026, 11, 10, 16),
+                    "pause_reason": lambda now: None,
                     "SessionLocal": lambda: db,
                     "update_all_assets_data": lambda *a, **kw: {
                         "total": total, "success": success, "failed": failed, "details": []},
@@ -136,6 +145,20 @@ class ScheduledExitTests(unittest.TestCase):
                 })
                 self.assertEqual(main(), expected)
                 db.close.assert_called_once()
+
+    def test_skip_before_db_and_fail_on_ranking_error(self):
+        session = MagicMock()
+        main = load_function("scripts/update_scheduled.py", "main", {
+            "get_beijing_time": lambda: datetime(2026, 12, 12, 16),
+            "pause_reason": lambda now: "休市", "logger": MagicMock(),
+            "SessionLocal": session, "save_rankings": lambda *a: False,
+            "update_all_assets_data": lambda *a, **kw: {"total": 1, "success": 1},
+            "json": json, "date": date,
+        })
+        self.assertEqual(main(), 0)
+        session.assert_not_called()
+        main.__globals__["pause_reason"] = lambda now: None
+        self.assertEqual(main(), 1)
 
 
 class ProviderDateTests(unittest.TestCase):

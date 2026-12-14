@@ -15,6 +15,8 @@ import traceback
 from database.config import get_db
 from database.models import User, Asset, MarketData, Ranking, PKPool, PKPoolAsset
 from services.market_data import update_asset_data, update_all_assets_data, get_latest_trading_date, calculate_stability_metrics, custom_update_asset_data, compute_stability_from_prices
+from services.live_quotes import pause_reason
+from services.market_data import get_beijing_time
 from services.ranking import save_rankings, get_or_set_baseline_price, calculate_weekly_rankings, get_weekly_baseline_date, get_beijing_date
 from services.storage import upload_avatar_file, delete_avatar, normalize_avatar_url
 from services.asset import AssetService
@@ -1086,8 +1088,8 @@ def run_update_task(task_id: str, asset_ids: Optional[List[int]], force: bool):
             # 计算排名
             ranking_error = None
             try:
-                today = date.today()
-                save_rankings(today, db)
+                if any(item["success"] for item in results) and not save_rankings(get_beijing_date(), db):
+                    ranking_error = "排名保存失败"
                 print(f"[API] [任务 {task_id}] 排名计算完成")
             except Exception as e:
                 ranking_error = f"排名保存失败: {type(e).__name__}"
@@ -1166,8 +1168,8 @@ def run_update_task(task_id: str, asset_ids: Optional[List[int]], force: bool):
             print(f"[API] [任务 {task_id}] 开始计算排名...")
             # 计算排名（也包裹异常捕获）
             try:
-                today = date.today()
-                save_rankings(today, db)
+                if results["success"] and not save_rankings(get_beijing_date(), db):
+                    results["error"] = "排名保存失败"
                 print(f"[API] [任务 {task_id}] 排名计算完成")
             except Exception as e:
                 print(f"[API] [任务 {task_id}] 警告: 计算排名时发生错误: {type(e).__name__}: {str(e)}")
@@ -1216,6 +1218,10 @@ async def trigger_update(
     
     print(f"[API] 解析后的参数: asset_ids={asset_ids} (类型: {type(asset_ids)}), force={force}")
     
+    pause = pause_reason(get_beijing_time())
+    if pause:
+        return {"task_id": "", "status": "skipped", "message": pause}
+
     # 创建任务
     task_id = create_task()
     print(f"[API] 创建任务: {task_id}")
@@ -1523,7 +1529,7 @@ async def get_snapshot_data(db: Session = Depends(get_db)):
     - 关联用户信息 / 股票代码、名称 / 基准价格（2026/01/05 收盘价）
     - 最新收盘价、涨跌幅、总市值、EPS、累计收益、稳健度指标
     """
-    latest_trading_date = get_latest_trading_date(db)
+    today = get_beijing_date()
     baseline_date_obj = date.fromisoformat(BASELINE_DATE) if isinstance(BASELINE_DATE, str) else BASELINE_DATE
 
     assets = db.query(Asset).join(User).filter(User.is_active == True, Asset.is_core == True).all()
@@ -1548,8 +1554,9 @@ async def get_snapshot_data(db: Session = Depends(get_db)):
         try:
             series = series_by_asset.get(asset.id, [])
             baseline_data = next((m for m in series if m.date == baseline_date_obj), None)
-            latest_data = next((m for m in series if m.date == latest_trading_date), None)
-            yesterday_data = next((m for m in reversed(series) if m.date < latest_trading_date), None)
+            valid = (m for m in reversed(series) if m.date <= today and m.close_price and m.close_price > 0)
+            latest_data = next(valid, None)
+            yesterday_data = next(valid, None)
 
             baseline_price = baseline_data.close_price if baseline_data else asset.baseline_price
             baseline_pe_ratio = baseline_data.pe_ratio if baseline_data and baseline_data.pe_ratio is not None else None
@@ -1583,7 +1590,7 @@ async def get_snapshot_data(db: Session = Depends(get_db)):
                 },
                 "baseline_price": baseline_price,
                 "baseline_date": baseline_date_obj.isoformat(),
-                "latest_date": latest_trading_date.isoformat(),
+                "latest_date": latest_data.date.isoformat() if latest_data else None,
                 "latest_close_price": latest_data.close_price if latest_data else None,
                 "yesterday_close_price": yesterday_close_price,
                 "daily_change_rate": daily_change_rate,

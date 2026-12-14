@@ -16,6 +16,7 @@ import math
 from sqlalchemy.orm import Session
 from database.models import Asset, MarketData
 from config import BASELINE_DATE
+from services.live_quotes import live_quote
 from services._resilience import with_retry, ExternalAPIError
 
 logger = logging.getLogger(__name__)
@@ -1677,6 +1678,7 @@ def fetch_asset_data(
         start_date = normalize_date_str(start_date)
         end_date = normalize_date_str(end_date)
         # 应用日期跨度补丁
+        requested_end = end_date
         start_date, end_date = apply_date_span_patch(start_date, end_date)
     except ValueError as e:
         print(f"[市场数据] 错误: 无法解析日期范围: {str(e)}")
@@ -1738,10 +1740,10 @@ def fetch_asset_data(
                         # 确保代码格式正确，转换为 yfinance 格式
                         yf_symbol = convert_to_yfinance_symbol(code)
                         print(f"[市场数据] [路由] 国内代码转换: {code} -> {yf_symbol}")
-                        df = fetch_stock_data_yfinance(yf_symbol, start_date, end_date, use_realtime=(end_date_obj == today))
+                        df = fetch_stock_data_yfinance(yf_symbol, start_date, end_date, use_realtime=(start_date == requested_end == today.isoformat()))
                     else:
                         # 非国内代码直接使用 yfinance
-                        df = fetch_stock_data_yfinance(code, start_date, end_date, use_realtime=(end_date_obj == today))
+                        df = fetch_stock_data_yfinance(code, start_date, end_date, use_realtime=(start_date == requested_end == today.isoformat()))
                     
                     if df is None or df.empty:
                         print(f"[市场数据] [路由] yfinance 未获取到数据")
@@ -1795,6 +1797,9 @@ def fetch_asset_data(
         print(f"[市场数据] 开始解析市场数据...")
         try:
             result = parse_market_data(df, asset_type, code)
+            # 单日查询扩大了结束边界，但不能把下一交易日价格补入缺失日。
+            if start_date == requested_end:
+                result = [row for row in result if str(row.get("date"))[:10] == start_date]
             print(f"[市场数据] ===== 成功解析 {len(result)} 条数据 =====")
             return result
         except ValueError as e:
@@ -2247,20 +2252,22 @@ def update_asset_data(asset_id: int, db: Session, force: bool = False) -> Dict:
     else:
         print(f"[市场数据] [今日实时覆盖] 当前时间 {current_time_str} 已收盘（15:30之后），视为收盘价并存库")
     
+    reason = "pending"
     try:
-        # 今日数据必须发起 API 请求
-        print(f"[市场数据] [今日实时覆盖] 强制发起 API 请求获取今日数据...")
-        today_data_list = fetch_asset_data(
-            code=asset.code,
-            asset_type=asset.asset_type,
-            start_date=today.isoformat(),
-            end_date=today.isoformat(),
-            db=None  # 更新验证必须读取外部行情，不能由数据库回退值冒充成功
-        )
+        quote = None
+        if in_trading_hours:
+            quote, reason = live_quote(asset.code, beijing_time)
+        today_data_list = [quote] if quote else fetch_asset_data(
+            code=asset.code, asset_type=asset.asset_type,
+            start_date=today.isoformat(), end_date=today.isoformat(), db=None)
         
         # 回退行情必须保留真实日期，不能当作今日成功取数。
         today_data_list = [item for item in (today_data_list or [])
                            if str(item.get("date"))[:10] == today.isoformat()]
+        if not today_data_list and not in_trading_hours:
+            quote, reason = live_quote(asset.code, beijing_time)
+            if quote:
+                today_data_list = [quote]
         if today_data_list and len(today_data_list) > 0:
             today_data = today_data_list[0]
             today_price = today_data.get("close_price")
@@ -2280,8 +2287,10 @@ def update_asset_data(asset_id: int, db: Session, force: bool = False) -> Dict:
                     # 更新现有记录（覆盖早盘的临时数据）
                     print(f"[市场数据] [今日实时覆盖] 更新今日记录: 价格={today_price}, PE={today_pe}, PB={today_pb}, 市值={today_market_cap}")
                     existing_today.close_price = today_price
-                    existing_today.volume = today_data.get("volume")
-                    existing_today.turnover_rate = today_data.get("turnover_rate")
+                    if today_data.get("volume") is not None:
+                        existing_today.volume = today_data["volume"]
+                    if today_data.get("turnover_rate") is not None:
+                        existing_today.turnover_rate = today_data["turnover_rate"]
                     
                     # 更新财务指标（如果 API 返回了值）
                     if today_pe is not None:
@@ -2336,6 +2345,7 @@ def update_asset_data(asset_id: int, db: Session, force: bool = False) -> Dict:
             else:
                 print(f"[市场数据] [今日实时覆盖] 警告: 数据库中无历史数据可回溯")
     except Exception as e:
+        reason = "provider_error"
         print(f"[市场数据] [今日实时覆盖] 处理今日数据时发生异常: {type(e).__name__}: {str(e)}")
         traceback.print_exc()
     
@@ -2642,7 +2652,9 @@ def update_asset_data(asset_id: int, db: Session, force: bool = False) -> Dict:
         fresh = today_updated and not today_is_temporary
         return {
             "success": fresh,
-            "message": message if fresh else "未取得今日有效行情；保留已有数据，请稍后重试（休市日可能无新行情）",
+            "reason": "updated" if fresh else reason,
+            "message": message if fresh else ("行情接口异常，已保留原数据" if reason == "provider_error"
+                                               else "今日有效行情暂未取得，已保留原数据"),
             "stored_count": total_count,
             "new_data_count": new_data_count,
             "filled_metrics_count": filled_metrics_count,
