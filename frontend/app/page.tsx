@@ -15,7 +15,8 @@ const API_BASE =
 
 async function safeFetch<T>(path: string): Promise<T | null> {
   try {
-    const res = await fetch(`${API_BASE}${path}`, {
+    // Separate cached price-only payloads from the holding-return contract.
+    const res = await fetch(`${API_BASE}${path}?basis=holding-v1`, {
       next: { revalidate: 900 },
     })
     if (!res.ok) return null
@@ -28,7 +29,7 @@ async function safeFetch<T>(path: string): Promise<T | null> {
 export default async function Home() {
   const [rankings, weeklyRankings, snapshot, allChart, weeklyChart] =
     await Promise.all([
-      safeFetch("/api/ranking"),
+      safeFetch<{ user_rankings: object[] }>("/api/ranking"),
       safeFetch<{ items: any[] }>("/api/ranking/weekly"),
       safeFetch<any[]>("/api/data/snapshot"),
       safeFetch<any[]>("/api/data/charts/all"),
@@ -36,10 +37,12 @@ export default async function Home() {
     ])
 
   const initialData: HomeInitialData = {
-    rankings,
+    rankings: rankings?.user_rankings?.every((row: object) => "price_change_rate" in row)
+      ? rankings : null,
     weeklyRankings,
-    snapshot,
-    allChart,
+    snapshot: snapshot?.every(row => "price_change_rate" in row) ? snapshot : null,
+    allChart: allChart?.every(series => series.data.every((row: object) => "price_change_rate" in row))
+      ? allChart : null,
     weeklyChart,
   }
 
