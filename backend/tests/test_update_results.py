@@ -162,6 +162,21 @@ class ScheduledExitTests(unittest.TestCase):
 
 
 class ProviderDateTests(unittest.TestCase):
+    def test_baseline_never_uses_later_close(self):
+        from typing import Optional
+        model = MagicMock()
+        get_base = load_function("services/ranking.py", "get_or_set_baseline_price", {
+            "Asset": object, "Session": object, "Optional": Optional, "date": date,
+            "MarketData": model, "BASELINE_DATE": "2026-01-05"})
+        db = MagicMock()
+        asset = SimpleNamespace(id=10, baseline_date=date(2026, 1, 22), baseline_price=6.81)
+        query = db.query.return_value.filter.return_value
+        query.first.return_value = None
+        self.assertIsNone(get_base(asset, db))
+        query.first.return_value = SimpleNamespace(close_price=7.57)
+        self.assertEqual(get_base(asset, db), 7.57)
+        self.assertEqual(asset.baseline_date, date(2026, 1, 5))
+        db.commit.assert_not_called()
     def test_etf_missing_sina_quote_uses_dated_fallback_not_nav(self):
         from typing import Optional
         for available in (True, False):
