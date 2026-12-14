@@ -33,6 +33,11 @@ interface SnapshotData {
   daily_returns: number[] | null
 }
 
+function priceText(price: number | null, code: string) {
+  if (price == null || price <= 0) return "--"
+  return price.toFixed(/^(SH5|SZ15|5|15)/i.test(code) ? 3 : 2)
+}
+
 type SortField = "baseline_price" | "latest_close_price" | "market_cap" | "eps_forecast" | "change_rate" | "daily_change_rate" | "stability_score" | null
 type SortDirection = "asc" | "desc"
 
@@ -145,6 +150,7 @@ export function AssetSnapshotTable({
     <div className={cn("w-full overflow-x-auto", className)}>
       <div className="mb-4">
         <h3 className="text-lg font-semibold">核心资产明细表</h3>
+        <p className="mt-1 text-sm text-muted-foreground">基准价为 2026 年 1 月 5 日不复权收盘价。累计涨跌幅只比较单价，不计分红和送转股；盘中显示最新价。</p>
       </div>
       <table className="w-full min-w-[900px] border-collapse">
         <thead>
@@ -201,7 +207,7 @@ export function AssetSnapshotTable({
               className="border p-2 text-left font-bold cursor-pointer hover:bg-gray-200"
               onClick={() => handleSort("change_rate")}
             >
-              累计收益
+              累计价格涨跌幅
               {sortField === "change_rate" && (
                 <span className="ml-1">{sortDirection === "asc" ? "↑" : "↓"}</span>
               )}
@@ -258,10 +264,10 @@ export function AssetSnapshotTable({
                 <td className="border p-2">{item.code}</td>
                 <td className="border p-2">{item.name}</td>
                 <td className="border p-2">
-                  {formatNumber(item.baseline_price)}
+                  {priceText(item.baseline_price, item.code)}
                 </td>
                 <td className="border p-2">
-                  {formatNumber(item.latest_close_price)}
+                  {priceText(item.latest_close_price, item.code)}
                   <div className="text-xs text-muted-foreground whitespace-nowrap">{item.latest_date ?? "暂无行情"}</div>
                 </td>
                 <td className={`border p-2 ${dailyChangeRateColor}`}>
