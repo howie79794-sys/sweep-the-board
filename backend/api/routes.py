@@ -1376,16 +1376,10 @@ async def get_all_assets_chart_data(
         if not series:
             continue
 
-        # 基准价：资产表 → 基准日行情
-        baseline_price = asset.baseline_price
-        if not baseline_price:
-            baseline_data = baseline_by_asset.get(asset.id) or (
-                next((m for m in series if m.date == baseline_date_obj), None)
-                if start_date_obj <= baseline_date_obj
-                else None
-            )
-            if baseline_data:
-                baseline_price = baseline_data.close_price
+        baseline_data = baseline_by_asset.get(asset.id) or next(
+            (m for m in series if m.date == baseline_date_obj), None)
+        baseline_price = baseline_data.close_price if baseline_data else (
+            asset.baseline_price if asset.baseline_date == baseline_date_obj else None)
 
         data_points = []
         for md in series:
@@ -1558,7 +1552,8 @@ async def get_snapshot_data(db: Session = Depends(get_db)):
             latest_data = next(valid, None)
             yesterday_data = next(valid, None)
 
-            baseline_price = baseline_data.close_price if baseline_data else asset.baseline_price
+            baseline_price = baseline_data.close_price if baseline_data else (
+                asset.baseline_price if asset.baseline_date == baseline_date_obj else None)
             baseline_pe_ratio = baseline_data.pe_ratio if baseline_data and baseline_data.pe_ratio is not None else None
 
             change_rate = None

@@ -39,40 +39,19 @@ def calculate_change_rate(current_price: float, baseline_price: float) -> float:
 
 
 def get_or_set_baseline_price(asset: Asset, db: Session) -> Optional[float]:
-    """获取或设置基准价格（如果基准日期没有数据，自动寻找之后的第一个交易日）"""
-    # 如果已有基准价格，直接返回
-    if asset.baseline_price is not None:
-        return asset.baseline_price
-    
-    # 尝试从市场数据中获取基准日的收盘价
+    """只使用指定基准日的收盘价，绝不以其他交易日代替。"""
     baseline_date_obj = date.fromisoformat(BASELINE_DATE)
     baseline_data = db.query(MarketData).filter(
         MarketData.asset_id == asset.id,
         MarketData.date == baseline_date_obj
     ).first()
     
-    if baseline_data:
+    if baseline_data and baseline_data.close_price > 0:
         asset.baseline_price = baseline_data.close_price
         asset.baseline_date = baseline_date_obj
-        db.commit()
-        print(f"[排名计算] 资产 {asset.name} 基准价格: {baseline_data.close_price} (日期: {baseline_date_obj})")
         return baseline_data.close_price
-    
-    # 如果基准日期没有数据，寻找该日期之后的第一个有数据的交易日
-    print(f"[排名计算] 资产 {asset.name} 基准日期 {baseline_date_obj} 没有数据，寻找之后的第一个交易日...")
-    next_data = db.query(MarketData).filter(
-        MarketData.asset_id == asset.id,
-        MarketData.date >= baseline_date_obj
-    ).order_by(MarketData.date.asc()).first()
-    
-    if next_data:
-        asset.baseline_price = next_data.close_price
-        asset.baseline_date = next_data.date
-        db.commit()
-        print(f"[排名计算] 资产 {asset.name} 使用替代基准价格: {next_data.close_price} (日期: {next_data.date})")
-        return next_data.close_price
-    
-    print(f"[排名计算] 警告: 资产 {asset.name} 无法找到基准价格")
+    if asset.baseline_date == baseline_date_obj:
+        return asset.baseline_price
     return None
 
 

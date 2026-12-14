@@ -192,7 +192,7 @@ if AKSHARE_AVAILABLE:
     @with_retry(timeout=30, attempts=3, source="akshare")
     def _ak_stock_zh_a_hist(symbol: str, start_date: str, end_date: str):
         return ak.stock_zh_a_hist(
-            symbol=symbol, start_date=start_date, end_date=end_date, adjust="qfq"
+            symbol=symbol, start_date=start_date, end_date=end_date, adjust=""
         )
 
     @with_retry(timeout=20, attempts=3, source="akshare")
@@ -247,7 +247,7 @@ if YFINANCE_AVAILABLE:
     @with_retry(timeout=30, attempts=3, source="yfinance")
     def _yf_ticker_history(ticker, **kwargs):
         """对 yfinance Ticker.history 的容错封装"""
-        return ticker.history(**kwargs)
+        return ticker.history(auto_adjust=False, **kwargs)
 
     @with_retry(timeout=15, attempts=2, source="yfinance")
     def _yf_ticker_info(ticker):
@@ -2474,8 +2474,7 @@ def update_asset_data(asset_id: int, db: Session, force: bool = False) -> Dict:
                                 existing_record.pb_ratio = ref_pb * price_ratio
                             
                             # 更新其他字段（如果 API 返回了）
-                            if hist_data.get("close_price") is not None:
-                                existing_record.close_price = hist_data.get("close_price")
+                            # 补财务指标不能覆盖已核实的原始收盘价。
                             if hist_data.get("volume") is not None:
                                 existing_record.volume = hist_data.get("volume")
                             if hist_data.get("turnover_rate") is not None:
