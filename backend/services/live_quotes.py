@@ -18,6 +18,19 @@ def pause_reason(now):
     return None
 
 
+def latest_closed_session(now):
+    """Return the latest completed mainland trading session, even after midnight."""
+    candidate = now.replace(hour=16, minute=0, second=0, microsecond=0)
+    if (now.hour, now.minute) < (15, 30):
+        candidate -= timedelta(days=1)
+    # Reuse the published holiday calendar in pause_reason, not just weekdays.
+    for _ in range(31):
+        if pause_reason(candidate) is None:
+            return candidate.date()
+        candidate -= timedelta(days=1)
+    raise ValueError("无法确定最近一个已收盘交易日")
+
+
 def symbol_for(code):
     code = code.upper().strip()
     future = re.fullmatch(r"(?:CF\.)?(IF|IC|IM|IH)(?:0|=F)?", code)

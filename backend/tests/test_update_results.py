@@ -98,6 +98,23 @@ class AssetFreshnessTests(unittest.TestCase):
         self.assertTrue(self.update(1, self.db)["success"])
         self.provider.assert_not_called()
 
+    def test_historical_target_never_uses_live_or_wrong_day(self):
+        self.update.__globals__.update(get_beijing_time=lambda: datetime(2026, 11, 11, 6),
+            is_trading_hours=lambda: True, live_quote=MagicMock())
+        self.provider.return_value = [{"date": "2026-11-11", "close_price": 130}]
+        self.assertFalse(self.update(1, self.db, target_date=self.today)["success"])
+        self.update.__globals__["live_quote"].assert_not_called()
+        self.db.add.assert_not_called()
+        self.provider.assert_called_once_with(code="SZ001280", asset_type="stock",
+            start_date=self.today.isoformat(), end_date=self.today.isoformat(), db=None)
+        self.provider.return_value = [{"date": self.today.isoformat(), "close_price": 110}]
+        self.assertTrue(self.update(1, self.db, target_date=self.today)["success"])
+        self.update.__globals__["MarketData"].assert_called_with(asset_id=1, date=self.today,
+            close_price=110, volume=None, turnover_rate=None, pe_ratio=None, pb_ratio=None,
+            market_cap=None, eps_forecast=None, additional_data=None)
+        self.update.__globals__["sync_events"].assert_called_once()
+        self.assertEqual(self.update.__globals__["sync_events"].call_args.args[-1], self.today)
+
     def test_empty_response_does_not_copy_old_price_to_today(self):
         self.provider.return_value = []
         result = self.update(1, self.db)
@@ -130,38 +147,93 @@ class AssetFreshnessTests(unittest.TestCase):
 
 
 class ScheduledExitTests(unittest.TestCase):
+    def make_main(self, now, result=None, event="", requested="", rank_ok=True, pause=None):
+        session = MagicMock()
+        update = MagicMock(return_value=result if result is not None else {
+            "total": 2, "success": 2, "failed": 0, "details": []})
+        ranks = MagicMock(return_value=rank_ok)
+        quotes = {"timedelta": timedelta}
+        load_function("services/live_quotes.py", "pause_reason", quotes)
+        load_function("services/live_quotes.py", "latest_closed_session", quotes)
+        env = {"GITHUB_EVENT_NAME": event, "MARKET_TARGET_DATE": requested}
+        main = load_function("scripts/update_scheduled.py", "main", {
+            "get_beijing_time": lambda: now, "pause_reason": pause or quotes["pause_reason"],
+            "latest_closed_session": quotes["latest_closed_session"],
+            "BASELINE_DATE": "2026-01-05", "os": SimpleNamespace(getenv=lambda key, default=None: env.get(key, default)),
+            "SessionLocal": session, "update_all_assets_data": update, "save_rankings": ranks,
+            "date": date, "datetime": datetime, "json": json, "logger": MagicMock(spec=logging.Logger),
+        })
+        return main, session, update, ranks
+
     def test_exit_status_reflects_partial_and_total_failures(self):
         for total, success, failed, expected in [(2, 2, 0, 0), (2, 1, 1, 1), (2, 0, 2, 1), (0, 0, 0, 1)]:
             with self.subTest(total=total, success=success):
-                db = MagicMock()
-                main = load_function("scripts/update_scheduled.py", "main", {
-                    "get_beijing_time": lambda: datetime(2026, 11, 10, 16),
-                    "pause_reason": lambda now: None,
-                    "SessionLocal": lambda: db,
-                    "update_all_assets_data": lambda *a, **kw: {
-                        "total": total, "success": success, "failed": failed, "details": []},
-                    "save_rankings": MagicMock(), "date": date, "json": json,
-                    "logger": MagicMock(spec=logging.Logger),
-                })
+                main, session, update, ranks = self.make_main(datetime(2026, 11, 10, 16), {
+                    "total": total, "success": success, "failed": failed})
                 self.assertEqual(main(), expected)
-                db.close.assert_called_once()
+                session.return_value.close.assert_called_once()
+                if expected:
+                    ranks.assert_not_called()
+                else:
+                    ranks.assert_called_once_with(date(2026, 11, 10), session.return_value)
 
     def test_skip_before_db_and_fail_on_ranking_error(self):
-        session = MagicMock()
-        main = load_function("scripts/update_scheduled.py", "main", {
-            "get_beijing_time": lambda: datetime(2026, 12, 12, 16),
-            "pause_reason": lambda now: "休市", "logger": MagicMock(),
-            "SessionLocal": session, "save_rankings": lambda *a: False,
-            "update_all_assets_data": lambda *a, **kw: {"total": 1, "success": 1},
-            "json": json, "date": date,
-        })
+        main, session, _, ranks = self.make_main(datetime(2026, 12, 12, 16))
         self.assertEqual(main(), 0)
         session.assert_not_called()
-        main.__globals__["pause_reason"] = lambda now: None
+        ranks.assert_not_called()
+        main, _, _, ranks = self.make_main(datetime(2026, 12, 14, 16), rank_ok=False)
         self.assertEqual(main(), 1)
+        ranks.assert_called_once()
+
+    def test_delayed_scheduled_job_targets_prior_close(self):
+        for now, target in [(datetime(2026, 12, 22, 1, 40), date(2026, 12, 21)),
+                            (datetime(2026, 12, 22, 6, 9), date(2026, 12, 21)),
+                            (datetime(2027, 1, 1, 6, 9), date(2026, 12, 31)),
+                            (datetime(2026, 12, 19, 6), date(2026, 12, 18)),
+                            (datetime(2026, 10, 8, 6), date(2026, 9, 30)),
+                            (datetime(2026, 12, 22, 16), date(2026, 12, 22))]:
+            with self.subTest(now=now):
+                main, session, update, ranks = self.make_main(now, event="schedule")
+                self.assertEqual(main(), 0)
+                update.assert_called_once_with(session.return_value, force=False, target_date=target)
+                ranks.assert_called_once_with(target, session.return_value)
+
+    def test_manual_historical_replay_and_reject_invalid_date(self):
+        now = datetime(2026, 12, 22, 16)
+        main, session, update, ranks = self.make_main(now, requested="2026-12-21")
+        self.assertEqual(main(), 0)
+        update.assert_called_once_with(session.return_value, force=False, target_date=date(2026, 12, 21))
+        ranks.assert_called_once_with(date(2026, 12, 21), session.return_value)
+        for requested in ["bad", "2026-12-23", "2026-12-19", "2026-01-02"]:
+            main, session, _, ranks = self.make_main(now, requested=requested)
+            self.assertEqual(main(), 1)
+            session.assert_not_called()
+            ranks.assert_not_called()
 
 
 class ProviderDateTests(unittest.TestCase):
+    def test_historical_day_before_today_does_not_use_today_fallback(self):
+        from typing import Optional, Dict, List
+        yesterday, today = "2026-12-21", "2026-12-22"
+        historical = MagicMock(return_value=pd.DataFrame({"date": [yesterday], "close": [101]}))
+        live_fallback = MagicMock(return_value=pd.DataFrame({"date": [today], "close": [112]}))
+        fetch = load_function("services/market_data.py", "fetch_asset_data", {
+            "Optional": Optional, "Session": object, "List": List, "Dict": Dict, "date": date,
+            "normalize_date_str": lambda value: value,
+            "apply_date_span_patch": lambda start, end: (start, (date.fromisoformat(end) + timedelta(days=1)).isoformat()),
+            "get_beijing_time": lambda: datetime(2026, 12, 22, 22),
+            "is_futures_main_code": lambda code: False, "is_domestic_code": lambda code: True,
+            "convert_to_yfinance_symbol": lambda code: code, "fetch_stock_data_yfinance": historical,
+            "fetch_stock_data_with_fallback": live_fallback,
+            "parse_market_data": lambda df, *_: df.to_dict("records"),
+            "print": MagicMock(), "traceback": MagicMock(),
+        })
+        result = fetch("SZ001280", "stock", yesterday, yesterday, db=MagicMock())
+        self.assertEqual(result, [{"date": yesterday, "close": 101}])
+        historical.assert_called_once_with("SZ001280", yesterday, today, use_realtime=False)
+        live_fallback.assert_not_called()
+
     def test_baseline_never_uses_later_close(self):
         from typing import Optional
         model = MagicMock()

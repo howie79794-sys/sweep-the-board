@@ -3,7 +3,7 @@ from datetime import date
 from pathlib import Path
 import sys
 import unittest
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
@@ -12,7 +12,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from api import routes
 from database.models import Base, Asset, User, MarketData, Ranking
 from services.ranking import save_rankings
-from services.returns import holding, parse_events, SEED, VERIFIED
+from services.returns import holding, parse_events, sync_events, SEED, VERIFIED
 
 START = date(2026, 1, 5)
 
@@ -44,6 +44,23 @@ class HoldingTests(unittest.TestCase):
         row[-1]["FHcontent"] = "10配3"
         with self.assertRaises(ValueError):
             parse_events([row], START, VERIFIED)
+
+    @patch("requests.get")
+    def test_replay_distribution_ledger_stops_at_exact_session(self, get):
+        db = MagicMock()
+        db.get_bind.return_value.dialect.name = "postgresql"
+        asset = Asset(code="SH601727")
+        target = date(2026, 12, 21)
+        bars = [["2026-12-21", None, 1, None, None, None],
+                ["2026-12-22", None, 1, None, None, None,
+                 {"FHcontent": "10派1元", "fh_sh": "1", "cqr": "2026-12-22"}]]
+        get.return_value.json.return_value = {"data": {"sh601727": {"qfqday": bars}}}
+        sync_events(db, asset, target)
+        db.execute.assert_not_called()  # later dividend is not part of the replay
+        get.return_value.json.return_value = {"data": {"sh601727": {"qfqday": bars[1:]}}}
+        with self.assertRaises(ValueError):
+            sync_events(db, asset, target)
+        db.execute.assert_not_called()
 
     def test_snapshot_board_chart_and_history(self):
         engine = create_engine("sqlite://")
