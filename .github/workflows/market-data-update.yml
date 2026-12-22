@@ -7,6 +7,11 @@ on:
     - cron: "0 8 * * 1-5"
     - cron: "30 14 * * 1-5"
   workflow_dispatch:
+    inputs:
+      target_date:
+        description: "Optional exact closed session (YYYY-MM-DD); blank uses the current session"
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -28,6 +33,7 @@ jobs:
       SUPABASE_SERVICE_ROLE_KEY: ${{ secrets.SUPABASE_SERVICE_ROLE_KEY }}
       SCHEDULER_ENABLED: "false"
       TZ: Asia/Shanghai
+      MARKET_TARGET_DATE: ${{ inputs.target_date || '' }}
 
     steps:
       - name: Checkout repository

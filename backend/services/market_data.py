@@ -1722,7 +1722,9 @@ def fetch_asset_data(
             print(f"[市场数据] [路由] 股票/ETF 代码，使用 yfinance（国内代码强制转换后缀）")
             
             # 如果是今天的数据且有数据库会话，先尝试使用回退机制
-            if end_date_obj == today and db is not None:
+            # The widened end boundary is exclusive; a request for yesterday
+            # can end today but must never take the live/cached today path.
+            if start_date == requested_end == today.isoformat() and db is not None:
                 print(f"[市场数据] [路由] 查询今天的数据，尝试回退机制")
                 try:
                     df = fetch_stock_data_with_fallback(code, today, db)
@@ -2163,7 +2165,7 @@ def custom_update_asset_data(asset_id: int, target_date: str, db: Session) -> Di
         return {"success": False, "message": error_msg, "data": None}
 
 
-def update_asset_data(asset_id: int, db: Session, force: bool = False) -> Dict:
+def update_asset_data(asset_id: int, db: Session, force: bool = False, target_date: date | None = None) -> Dict:
     """
     更新资产数据 - 区分"今日"强制刷新和"历史"按需补全
     
@@ -2196,7 +2198,10 @@ def update_asset_data(asset_id: int, db: Session, force: bool = False) -> Dict:
     
     # 获取当前自然日（北京时间）
     beijing_time = get_beijing_time()
-    today = beijing_time.date()
+    today = target_date or beijing_time.date()
+    historical_target = today < beijing_time.date()
+    if today > beijing_time.date():
+        return {"success": False, "message": "目标日期尚未到达", "today_updated": False}
     
     # 确定扫描日期范围：从基准日期到今天
     baseline_date_obj = date.fromisoformat(BASELINE_DATE) if isinstance(BASELINE_DATE, str) else BASELINE_DATE
@@ -2244,7 +2249,7 @@ def update_asset_data(asset_id: int, db: Session, force: bool = False) -> Dict:
     print(f"[市场数据] ========== 【今日实时覆盖】开始处理今日数据 ({today}) ==========")
     
     # 判断是否在交易时间内（15:30之前为实时，之后为收盘价）
-    in_trading_hours = is_trading_hours()
+    in_trading_hours = not historical_target and is_trading_hours()
     beijing_time = get_beijing_time()
     current_time_str = beijing_time.strftime("%H:%M")
     
@@ -2265,9 +2270,9 @@ def update_asset_data(asset_id: int, db: Session, force: bool = False) -> Dict:
         # 回退行情必须保留真实日期，不能当作今日成功取数。
         today_data_list = [item for item in (today_data_list or [])
                            if str(item.get("date"))[:10] == today.isoformat()]
-        if not today_data_list and not in_trading_hours:
+        if not today_data_list and not historical_target and not in_trading_hours and beijing_time.date() == today:
             quote, reason = live_quote(asset.code, beijing_time)
-            if quote:
+            if quote and str(quote.get("date"))[:10] == today.isoformat():
                 today_data_list = [quote]
         if today_data_list and len(today_data_list) > 0:
             today_data = today_data_list[0]
@@ -2678,7 +2683,7 @@ def update_asset_data(asset_id: int, db: Session, force: bool = False) -> Dict:
         }
 
 
-def update_all_assets_data(db: Session, force: bool = False) -> Dict:
+def update_all_assets_data(db: Session, force: bool = False, target_date: date | None = None) -> Dict:
     """更新所有资产数据"""
     print(f"[市场数据] ========== 开始批量更新所有资产数据 (force={force}) ==========")
     
@@ -2702,7 +2707,7 @@ def update_all_assets_data(db: Session, force: bool = False) -> Dict:
             time.sleep(delay)
         
         try:
-            result = update_asset_data(asset.id, db, force)
+            result = update_asset_data(asset.id, db, force, target_date=target_date)
             if result["success"]:
                 results["success"] += 1
                 print(f"[市场数据] ✓ 资产 {asset.name} 更新成功")

@@ -99,7 +99,9 @@ def sync_events(db, asset, today):
     response.raise_for_status()
     data = response.json()["data"][ticker]
     rows = data.get("qfqday") or data.get("day")
-    if not rows or rows[-1][0] != today.isoformat():
+    # A dated replay can be older than the last bar. Require the exact
+    # session, and parse_events excludes all subsequent distributions.
+    if not rows or not any(row[0] == today.isoformat() for row in rows):
         raise ValueError(f"{ticker} 分配记录未更新至 {today}")
     events = parse_events(rows, start, today)
     if not events:
