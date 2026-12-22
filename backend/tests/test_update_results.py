@@ -7,6 +7,8 @@ import ast
 import json
 import logging
 import math
+import re
+import numpy as np
 import unittest
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -221,6 +223,8 @@ class ProviderDateTests(unittest.TestCase):
         fetch = load_function("services/market_data.py", "fetch_asset_data", {
             "Optional": Optional, "Session": object, "List": List, "Dict": Dict, "date": date,
             "normalize_date_str": lambda value: value,
+            "normalize_stock_code": lambda value: value.removeprefix("SH").removeprefix("SZ"),
+            "re": re, "np": np, "pd": pd,
             "apply_date_span_patch": lambda start, end: (start, (date.fromisoformat(end) + timedelta(days=1)).isoformat()),
             "get_beijing_time": lambda: datetime(2026, 12, 22, 22),
             "is_futures_main_code": lambda code: False, "is_domestic_code": lambda code: True,
@@ -233,6 +237,31 @@ class ProviderDateTests(unittest.TestCase):
         self.assertEqual(result, [{"date": yesterday, "close": 101}])
         historical.assert_called_once_with("SZ001280", yesterday, today, use_realtime=False)
         live_fallback.assert_not_called()
+
+    def test_stock_coded_etf_uses_exchange_price_for_missing_exact_bar(self):
+        from typing import Optional, Dict, List
+        target, next_day = "2026-12-21", "2026-12-22"
+        primary = MagicMock()
+        fund = MagicMock(return_value=pd.DataFrame({"date": [target, next_day], "close": [0.65, 0.66]}))
+        fetch = load_function("services/market_data.py", "fetch_asset_data", {
+            "Optional": Optional, "Session": object, "List": List, "Dict": Dict, "date": date,
+            "normalize_date_str": lambda value: value, "normalize_stock_code": lambda value: value.removeprefix("SH"),
+            "re": re, "np": np, "pd": pd,
+            "apply_date_span_patch": lambda start, end: (start, next_day),
+            "get_beijing_time": lambda: datetime(2026, 12, 22, 22),
+            "is_futures_main_code": lambda code: False, "is_domestic_code": lambda code: False,
+            "fetch_stock_data_yfinance": primary, "fetch_fund_data": fund,
+            "parse_market_data": lambda df, *_: df.to_dict("records"),
+            "print": MagicMock(), "traceback": MagicMock(),
+        })
+        for frame in [None, pd.DataFrame({"date": [next_day], "close": [0.66]}),
+                      pd.DataFrame({"date": [target], "close": [float("nan")]})]:
+            primary.return_value = frame
+            self.assertEqual(fetch("SH513010", "stock", target, target), [{"date": target, "close": 0.65}])
+        self.assertEqual(fund.call_count, 3)
+        primary.return_value = pd.DataFrame({"date": [target], "close": [0.67]})
+        self.assertEqual(fetch("SH513010", "stock", target, target), [{"date": target, "close": 0.67}])
+        self.assertEqual(fund.call_count, 3)
 
     def test_baseline_never_uses_later_close(self):
         from typing import Optional

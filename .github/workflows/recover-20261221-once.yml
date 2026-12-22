@@ -53,3 +53,5 @@ jobs:
 
       - name: Update market data and rankings
         run: python scripts/update_scheduled.py
+
+# Retry once after adding the exact-day exchange ETF fallback.
