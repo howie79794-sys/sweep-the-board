@@ -1793,6 +1793,21 @@ def fetch_asset_data(
             print(f"[市场数据] [路由] 错误: 不支持的资产类型: {asset_type}")
             return []
         
+        # Some on-exchange ETFs were stored as stock. If Yahoo has no
+        # exact daily bar, use the existing ETF exchange-price adapter,
+        # never a fund NAV or another session's quote.
+        if asset_type == "stock" and start_date == requested_end:
+            normalized = normalize_stock_code(code.upper())
+            if re.fullmatch(r"(?:5\d{5}|15\d{4})", normalized):
+                exact = df is not None and not df.empty and "date" in df.columns and "close" in df.columns
+                if exact:
+                    bars = df[df["date"].astype(str).str[:10] == start_date]
+                    prices = pd.to_numeric(bars["close"], errors="coerce")
+                    exact = bool(((prices > 0) & np.isfinite(prices)).any())
+                if not exact:
+                    print(f"[市场数据] [路由] {code} 缺少 {start_date} 场内日线，尝试 ETF 场内备用源")
+                    df = fetch_fund_data(code, start_date, end_date)
+
         if df is None or df.empty:
             print(f"[市场数据] ===== 未获取到数据，返回空列表 =====")
             return []
