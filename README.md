@@ -2,7 +2,9 @@
 
 > 一个金融资产年度涨幅追踪与多人 PK 比拼平台。多人各选一支核心资产，按相对基准日的持有收益率实时排名，配合丰富的图表和管理后台。
 
-🌐 **线上访问**：<https://sweep-the-board.vercel.app>
+🌐 **正式访问**：<https://cooldown.gordon-berkshire.com/>（Cloudflare 代理）
+🔗 **备用入口**：<https://sweep-the-board.vercel.app/>
+🛠️ **域名与部署维护**：[部署指南](DEPLOYMENT_GUIDE.md)
 📦 **GitHub**：<https://github.com/howie79794-sys/sweep-the-board>
 
 ---
@@ -14,7 +16,7 @@
 - 📊 **多维度可视化**：年度涨幅曲线、周度收益、PE/PB 比率、资产快照表
 - 👥 **多人多资产**：每人可挂一支核心资产 + 多支辅助资产
 - ⚔️ **PK 比拼池**：自定义资产对决，独立看板
-- 🔁 **数据自动更新**：工作日 16:00 / 22:30 定时拉取行情，无需手动操作
+- 🔁 **数据自动更新**：支持工作日 16:00 / 22:30 自动取数；2026 赛季已结算，当前暂停更新
 - 📱 **响应式 UI**：桌面端侧边榜单 + 移动端友好布局
 - 🛡️ **稳定性保障**：行情拉取自带重试 + 超时，单点失败不阻塞批量更新
 
@@ -22,41 +24,30 @@
 
 ## 🏗️ 系统架构
 
-```
-                    ┌──────────────────────────────┐
-                    │   用户浏览器                  │
-                    └───────────────┬──────────────┘
-                                    │ HTTPS
-                                    ▼
-            ┌──────────────────────────────────────┐
-            │  Vercel                              │
-            │  - Next.js 14 前端 + Edge CDN         │
-            │  - FastAPI Python Function            │
-            │  - SWR 客户端缓存                     │
-            └───────────────┬──────────────────────┘
-                            │
-                            ▼
-   ┌─────────────────────────────────────────────────┐
-   │  GitHub Actions（定时任务）                      │
-   │  - 工作日 16:00 / 22:30 更新行情                │
-   │  - 无需常驻容器                                  │
-   └────┬──────────────────────┬─────────────────────┘
-        │                      │
-        ▼                      ▼
-┌────────────────┐    ┌───────────────────────────┐
-│ 外部行情源     │    │ Supabase                  │
-│ - akshare      │    │ - PostgreSQL（业务数据）  │
-│ - yfinance     │    │ - Storage（用户头像）     │
-│ - baostock     │    │                           │
-└────────────────┘    └───────────────────────────┘
+当前生产访问链路：
+
+```text
+用户浏览器
+  └─ HTTPS cooldown.gordon-berkshire.com
+       └─ Cloudflare DNS + 代理
+            └─ Vercel / Next.js（frontend）
+                 └─ 同源 /api/* 转发
+                      └─ Vercel / FastAPI（backend）
+                           └─ Supabase PostgreSQL + Storage
+原 sweep-the-board.vercel.app 保留为备用入口
+头像目前由浏览器直接访问 Supabase Storage 的公开文件地址
+
+GitHub main ──自动部署──> Vercel
+GitHub Actions ──行情源 + PostgreSQL（2026 赛季已封存，暂停定时更新）
 ```
 
-### 三平台分工
+### 平台分工
 
 | 平台 | 角色 | 关键配置 |
 |------|------|---------|
+| **Cloudflare** | 正式域名 DNS 与代理 | `cooldown.gordon-berkshire.com`，独立 CNAME，橙云代理 |
 | **Vercel** | 前端 + FastAPI 后端 | 前端 Root Directory: `frontend`<br>后端 Root Directory: `backend` |
-| **GitHub Actions** | 定时行情更新 | `.github/workflows/market-data-update.yml`，不运行常驻容器 |
+| **GitHub Actions** | 行情更新能力（当前暂停） | `.github/workflows/market-data-update.yml`，不运行常驻容器 |
 | **Supabase** | 数据库 + 文件存储 | PostgreSQL 6 张表 + `avatars` storage bucket |
 
 ---
@@ -192,15 +183,15 @@ sweep-the-board/
    | 变量名 | 值 |
    |--------|-----|
    | `NEXT_PUBLIC_API_URL` | Step 1 拿到的 Vercel 后端域名 |
-   | `NEXT_PUBLIC_SITE_URL` | Vercel 给的前端域名（用于 SEO sitemap，可选） |
+   | `NEXT_PUBLIC_SITE_URL` | 正式域名 `https://cooldown.gordon-berkshire.com`（默认值，用于 SEO / sitemap / robots，可选） |
 
-4. 点 **Deploy**。完成后访问 Vercel 域名验证。
+4. 点 **Deploy**。完成后访问原 Vercel 域名验证，再按[部署指南](DEPLOYMENT_GUIDE.md)配置自定义域名和 Cloudflare 代理。
 
 ### Step 3: GitHub Actions 定时任务
 
 在仓库 **Settings → Secrets and variables → Actions** 中添加
 `DATABASE_URL`、`SUPABASE_URL`、`SUPABASE_SERVICE_ROLE_KEY`。
-工作流会在工作日北京时间 16:00 和 22:30 运行，也可从 Actions 页面手动触发。
+2026 赛季收官前的工作流在工作日北京时间 16:00 和 22:30 运行。当前 cron 已移除，手动取数也受收官锁保护；新赛季规则确认并独立归档前，不要重新开启或手动触发行情更新。
 
 ### 更新结果与日常检查
 
@@ -211,7 +202,7 @@ sweep-the-board/
 - **部分完成 / 失败**：管理页显示成功、失败数量及失败资产；GitHub Actions 只要有资产未更新，就以失败状态结束，已经写入的成功数据不会撤销。
 - 休市、行情延迟、海外市场交易日期差异等情况可能没有当天数据，此时会如实提示“未取得今日有效行情”，保留原有记录及真实日期，不复制旧价格冒充今日行情。
 - 首页保留 ISR 首屏预取，但进入页面、重新聚焦及每 5 分钟会重新取数；管理页更新完成后会让相关客户端缓存失效。
-- **公开仓库连续 60 天没有仓库活动时，GitHub 可能自动停用定时工作流**。在 Actions → Update market data 检查是否被禁用；若被禁用，点击 Enable workflow，再 Run workflow 验证。运行成功不等于此限制被永久解除。
+- **公开仓库连续 60 天没有仓库活动时，GitHub 可能自动停用定时工作流**。未来新赛季恢复定时任务后，才需在 Actions → Update market data 检查工作流状态。2026 赛季封存期间不要点击 Enable / Run workflow 来恢复取数。
 - 排查时先看 Actions 运行日期及失败日志，再看网站资产的实际行情日期，不要只看绿色提示。无需重启 Vercel 容器。
 
 回归测试（不访问数据库或外部行情）：`cd backend && python -m unittest discover -s tests -v`。
@@ -233,12 +224,13 @@ sweep-the-board/
 curl https://<your-api-domain>/api/health
 
 # 前后端链路通
-curl https://<your-vercel-domain>/api/users
+curl https://cooldown.gordon-berkshire.com/api/health
+curl https://cooldown.gordon-berkshire.com/api/season/2026
 ```
 
 ### 自动部署
 
-Vercel 项目连接 GitHub 后，**push 到 `main` 分支会自动重新构建+部署**；定时行情更新由 GitHub Actions 独立运行。
+Vercel 项目连接 GitHub 后，**push 到 `main` 分支会自动重新构建+部署**；行情更新由 GitHub Actions 管理，2026 赛季收官后已暂停。
 
 ---
 
@@ -329,7 +321,7 @@ npm run dev
 | 变量 | 必填 | 默认值 | 说明 |
 |------|------|--------|------|
 | `NEXT_PUBLIC_API_URL` | ✅ | `http://localhost:8000` | 后端 API 地址 |
-| `NEXT_PUBLIC_SITE_URL` | ❌ | `https://sweep-the-board.vercel.app` | 站点 URL（用于 SEO） |
+| `NEXT_PUBLIC_SITE_URL` | ❌ | `https://cooldown.gordon-berkshire.com` | 站点 URL（canonical、Open Graph、sitemap 与 robots） |
 
 ---
 
@@ -357,7 +349,7 @@ npm run dev
 ## 📡 API 速查
 
 后端 base URL：Vercel `sweep-the-board-api` 项目的生产域名
-前端代理路径：`https://sweep-the-board.vercel.app/api/...`
+前端代理路径：`https://cooldown.gordon-berkshire.com/api/...`（备用入口同样可用）
 
 | 路径 | 方法 | 用途 |
 |------|------|------|
@@ -400,15 +392,13 @@ npm run dev
 
 ### 定时任务
 
-生产环境由 `.github/workflows/market-data-update.yml` 运行
-`scripts/update_scheduled.py`：
+**当前状态：2026 赛季已封存，cron 与普通手动更新均已停止。** 以下仅记录收官前的旧赛季任务安排：
 
 | 任务 | Cron | 用途 |
 |------|------|------|
 | 行情主更新 | 工作日 16:00（Asia/Shanghai） | A 股收盘后拉取所有资产 |
 | 行情兜底更新 | 工作日 22:30 | 美股开盘前补漏 |
-Vercel Function 不运行常驻调度器。本地或其他常驻容器仍可通过
-`SCHEDULER_ENABLED=true` 启用 `services/scheduler.py`。
+Vercel Function 不运行常驻调度器；收官后的旧赛季仍受冻结规则约束，不得通过本地或常驻容器恢复取数。
 
 ### 前端 SWR 缓存
 
