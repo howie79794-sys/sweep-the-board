@@ -21,6 +21,7 @@ from database.config import SessionLocal  # noqa: E402
 from services.market_data import update_all_assets_data, get_beijing_time  # noqa: E402
 from services.live_quotes import pause_reason, latest_closed_session
 from config import BASELINE_DATE
+from services.season import market_write_pause
 from services.ranking import save_rankings  # noqa: E402
 
 
@@ -37,13 +38,21 @@ def main() -> int:
     try:
         if requested:
             target = date.fromisoformat(requested)
+            pause = market_write_pause(now, target)
+            if pause:
+                logger.error("SKIPPED: %s", pause)
+                return 1
             baseline = date.fromisoformat(BASELINE_DATE) if isinstance(BASELINE_DATE, str) else BASELINE_DATE
             if target < baseline or target > latest_closed_session(now) or pause_reason(datetime.combine(target, datetime.min.time()).replace(hour=16)):
                 raise ValueError("指定日期不是已收盘的有效赛季交易日")
         elif os.getenv("GITHUB_EVENT_NAME") == "schedule":
+            pause = market_write_pause(now)
+            if pause:
+                logger.info("SKIPPED: %s", pause)
+                return 0
             target = latest_closed_session(now)
         else:
-            pause = pause_reason(now)
+            pause = market_write_pause(now) or pause_reason(now)
             if pause:
                 logger.info("SKIPPED: %s", pause)
                 return 0

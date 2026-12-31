@@ -17,6 +17,7 @@ from fastapi.staticfiles import StaticFiles
 from config import CORS_ORIGINS, IS_VERCEL, UPLOAD_DIR
 from api.routes import router
 from services.scheduler import init_scheduler, shutdown_scheduler
+from services.season import beijing_now, metadata_write_pause
 
 
 # ============================================================
@@ -88,6 +89,11 @@ async def admin_key_middleware(request: Request, call_next):
                 status_code=401,
                 content={"detail": "缺少或无效的管理密钥，请在请求头携带 X-Admin-Key"},
             )
+        path = request.url.path
+        if path == "/api/users" or path.startswith("/api/users/") or path == "/api/assets" or path.startswith("/api/assets/"):
+            pause = metadata_write_pause(beijing_now())
+            if pause:
+                return JSONResponse(status_code=409, content={"detail": pause})
     return await call_next(request)
 
 # 配置CORS

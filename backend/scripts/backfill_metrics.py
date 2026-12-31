@@ -15,6 +15,7 @@ sys.path.insert(0, str(backend_root))
 from sqlalchemy.orm import Session
 from database.config import SessionLocal
 from database.models import Asset, MarketData
+from services.season import SEASON_RESULTS_DIGEST, LOCKED
 
 
 def backfill_historical_metrics():
@@ -28,6 +29,8 @@ def backfill_historical_metrics():
     4. 根据股价波动比例反推历史指标
     5. 批量更新数据库
     """
+    if SEASON_RESULTS_DIGEST:
+        raise RuntimeError(LOCKED)
     db: Session = SessionLocal()
     
     try:

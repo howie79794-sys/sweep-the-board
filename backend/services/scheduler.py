@@ -46,7 +46,13 @@ def _scheduled_update_market_data() -> None:
     """
     # 延迟 import，避免循环依赖
     from database.config import SessionLocal
-    from services.market_data import update_all_assets_data
+    from services.market_data import update_all_assets_data, get_beijing_time
+    from services.season import market_write_pause
+
+    pause = market_write_pause(get_beijing_time())
+    if pause:
+        logger.info("[scheduler] SKIPPED: %s", pause)
+        return
 
     db = SessionLocal()
     try:
@@ -79,6 +85,12 @@ def init_scheduler() -> Optional[BackgroundScheduler]:
     enabled = os.getenv("SCHEDULER_ENABLED", "false").lower() in {"1", "true", "yes", "on"}
     if not enabled:
         logger.info("[scheduler] SCHEDULER_ENABLED 未启用，跳过定时任务初始化")
+        return None
+
+    from services.season import market_write_pause, beijing_now
+    pause = market_write_pause(beijing_now())
+    if pause:
+        logger.info("[scheduler] %s", pause)
         return None
 
     if _scheduler is not None:

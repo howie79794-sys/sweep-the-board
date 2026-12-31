@@ -8,6 +8,7 @@ import time
 
 from database.models import Asset, MarketData, Ranking, User
 from config import BASELINE_DATE
+from services.season import season_as_of, market_write_pause, beijing_now
 from services.returns import holding, ledger
 
 
@@ -24,7 +25,7 @@ def get_weekly_baseline_date() -> date:
     获取自然周榜单的基准日期（上周五或最近的有效交易日）
     以北京时间为准，本周的基准价为上周五收盘价
     """
-    today = get_beijing_date()
+    today = season_as_of(get_beijing_date())
     # 当前周的周一
     current_monday = today - timedelta(days=today.weekday())
     # 上周五 = 当前周一 - 3 天
@@ -297,6 +298,8 @@ def calculate_weekly_rankings(db: Session) -> List[Dict]:
 
 def save_rankings(target_date: date, db: Session) -> bool:
     """计算并保存排名"""
+    if market_write_pause(beijing_now(), target_date):
+        return False
     try:
         # 删除当天的旧排名
         db.query(Ranking).filter(Ranking.date == target_date).delete()

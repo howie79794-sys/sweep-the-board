@@ -19,6 +19,7 @@ import { type User } from "@/types"
 
 interface WeeklyReturnChartProps {
   className?: string
+  archived?: boolean
   /** 受控的选中资产代码（与左侧榜单、年度图联动） */
   selectedAssetCode?: string | null
   /** 图例点击时回调，用于同步全局选中状态 */
@@ -66,6 +67,7 @@ export function WeeklyReturnChart({
   selectedAssetCode: selectedAssetCodeProp,
   onSelectedAssetCodeChange,
   initialData,
+  archived,
 }: WeeklyReturnChartProps) {
   const [chartData, setChartData] = useState<ChartDataPoint[]>([])
   const [loading, setLoading] = useState(true)
@@ -175,7 +177,7 @@ export function WeeklyReturnChart({
   return (
     <div className={cn("w-full", className)}>
       <div className="mb-4">
-        <h3 className="text-lg font-semibold">周收益曲线（以自然周为维度）</h3>
+        <h3 className="text-lg font-semibold">{archived ? "最后一周收益曲线（12.28—12.31）" : "周收益曲线（以自然周为维度）"}</h3>
       </div>
       <div className="w-full h-[400px]" style={{ overflow: "hidden" }}>
         <ResponsiveContainer width="100%" height="100%">

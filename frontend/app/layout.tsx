@@ -7,7 +7,7 @@ const inter = Inter({ subsets: ["latin"] })
 const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://sweep-the-board.vercel.app"
 const siteTitle = "CoolDown 龙虎榜 · 金融资产年度涨幅 PK 平台"
 const siteDescription =
-  "CoolDown 龙虎榜：跟踪 A 股、基金、期货等多类金融资产的年度涨幅，多人 PK 比拼，实时排行榜与可视化图表。"
+  "CoolDown 龙虎榜：跟踪 A 股、基金、期货等多类金融资产的年度涨幅，多人 PK 比拼，年度结算与历史可视化图表。"
 
 export const metadata: Metadata = {
   metadataBase: new URL(siteUrl),
@@ -95,7 +95,7 @@ export default function RootLayout({
               <div className="flex items-center justify-between gap-2 flex-wrap">
                 <div className="min-w-0">
                   <h1 className="text-xl md:text-3xl font-bold truncate">CoolDown龙虎榜</h1>
-                  <p className="text-xs md:text-sm text-muted-foreground mt-0.5 md:mt-1">金融资产排行榜</p>
+                  <p className="text-xs md:text-sm text-muted-foreground mt-0.5 md:mt-1">2026 年度资产竞赛</p>
                 </div>
                 <nav className="flex gap-1 md:gap-4 text-sm shrink-0">
                   <a

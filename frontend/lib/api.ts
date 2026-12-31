@@ -1,4 +1,4 @@
-import type { WeeklyRankingItem } from '@/types'
+import type { WeeklyRankingItem, SeasonSettlement } from '@/types'
 
 /** API调用封装 */
 // 在浏览器环境中，使用相对路径（通过Next.js rewrites代理）
@@ -338,4 +338,8 @@ export const pkPoolAPI = {
     if (params?.end_date) query.append('end_date', params.end_date)
     return fetchAPI<any>(`/api/pk-pools/${id}/detail?${query}`)
   },
+}
+
+export const seasonAPI = {
+  get2026: () => fetchAPI<SeasonSettlement>('/api/season/2026'),
 }

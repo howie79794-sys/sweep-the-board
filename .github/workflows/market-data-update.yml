@@ -1,15 +1,11 @@
 name: Update market data
 
 on:
-  schedule:
-    # GitHub Actions cron 使用 UTC：
-    # 08:00 UTC = 北京时间 16:00，14:30 UTC = 北京时间 22:30。
-    - cron: "0 8 * * 1-5"
-    - cron: "30 14 * * 1-5"
+  # 2026 赛季收官，暂停自动取数。新策略公布后方可恢复 schedule。
   workflow_dispatch:
     inputs:
       target_date:
-        description: "Optional exact closed session (YYYY-MM-DD); blank uses the current session"
+        description: "Exact 2026-12-31 repair before settlement confirmation; signed settlement blocks writes"
         required: false
         type: string
 
