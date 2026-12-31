@@ -1,10 +1,10 @@
 import type { Metadata, Viewport } from "next"
 import { Inter } from "next/font/google"
 import "./globals.css"
+import { siteUrl } from "@/lib/site"
 
 const inter = Inter({ subsets: ["latin"] })
 
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://sweep-the-board.vercel.app"
 const siteTitle = "CoolDown 龙虎榜 · 金融资产年度涨幅 PK 平台"
 const siteDescription =
   "CoolDown 龙虎榜：跟踪 A 股、基金、期货等多类金融资产的年度涨幅，多人 PK 比拼，年度结算与历史可视化图表。"
