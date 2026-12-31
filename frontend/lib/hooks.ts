@@ -9,8 +9,8 @@
 "use client"
 
 import useSWR, { type SWRConfiguration, mutate as globalMutate } from "swr"
-import { rankingAPI, dataAPI, assetAPI, userAPI, pkPoolAPI } from "@/lib/api"
-import type { RankingResponse, WeeklyRankingItem } from "@/types"
+import { rankingAPI, dataAPI, assetAPI, userAPI, pkPoolAPI, seasonAPI } from "@/lib/api"
+import type { RankingResponse, WeeklyRankingItem, SeasonSettlement } from "@/types"
 
 // 默认 SWR 配置
 const defaultConfig: SWRConfiguration = {
@@ -156,4 +156,9 @@ export function invalidateUsersAndAssets() {
     undefined,
     { revalidate: true }
   )
+}
+
+export function useSeason(config?: SWRConfiguration) {
+  return useSWR<SeasonSettlement>(["season", "2026"], seasonAPI.get2026,
+    { ...defaultConfig, refreshInterval: 300000, ...config })
 }

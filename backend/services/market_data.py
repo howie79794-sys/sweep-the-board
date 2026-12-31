@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 from database.models import Asset, MarketData
 from config import BASELINE_DATE
 from services.live_quotes import live_quote
+from services.season import CUTOFF, season_as_of, market_write_pause
 from services.returns import holding, ledger, sync_events
 from services._resilience import with_retry, ExternalAPIError
 
@@ -150,7 +151,7 @@ def get_latest_trading_date(db: Session, asset_id: Optional[int] = None) -> date
             print(f"[市场数据] 查询资产最新数据日期时发生异常: {type(e).__name__}: {str(e)}")
             # 继续使用计算出的日期
     
-    return latest_trading_date
+    return season_as_of(latest_trading_date)
 
 # 尝试导入 yfinance
 try:
@@ -1979,6 +1980,10 @@ def custom_update_asset_data(asset_id: int, target_date: str, db: Session) -> Di
         print(f"[市场数据] [单点校准] ✗ {error_msg}")
         return {"success": False, "message": error_msg, "data": None}
     
+    pause = market_write_pause(get_beijing_time(), target_date_obj)
+    if pause:
+        return {"success": False, "message": pause, "data": None}
+
     # 获取资产信息
     asset = db.query(Asset).filter(Asset.id == asset_id).first()
     if not asset:
@@ -2202,6 +2207,9 @@ def update_asset_data(asset_id: int, db: Session, force: bool = False, target_da
     Returns:
         {"success": bool, "message": str, "stored_count": int, "new_data_count": int, "filled_metrics_count": int, "today_updated": bool}
     """
+    pause = market_write_pause(get_beijing_time(), target_date)
+    if pause:
+        return {"success": False, "message": pause, "stored_count": 0, "today_updated": False}
     print(f"[市场数据] ========== 开始更新资产数据 (asset_id={asset_id}, force={force}) ==========")
     
     asset = db.query(Asset).filter(Asset.id == asset_id).first()
@@ -2393,7 +2401,7 @@ def update_asset_data(asset_id: int, db: Session, force: bool = False, target_da
     
     # 第一层：查找缺失的历史日期（仅查找最近5天的缺失日期，防止无限回溯）
     missing_dates = []
-    MAX_BACKTRACK_DAYS = 5  # 最多回溯5天
+    MAX_BACKTRACK_DAYS = 0 if beijing_time.date() > CUTOFF else 5  # 收官后只修复指定收盘日
     
     # 从今天往前找缺失的日期
     check_date = today - timedelta(days=1)
@@ -2700,6 +2708,9 @@ def update_asset_data(asset_id: int, db: Session, force: bool = False, target_da
 
 def update_all_assets_data(db: Session, force: bool = False, target_date: date | None = None) -> Dict:
     """更新所有资产数据"""
+    pause = market_write_pause(get_beijing_time(), target_date)
+    if pause:
+        return {"total": 0, "success": 0, "failed": 0, "error": pause, "details": []}
     print(f"[市场数据] ========== 开始批量更新所有资产数据 (force={force}) ==========")
     
     assets = db.query(Asset).all()
@@ -2841,7 +2852,7 @@ def calculate_stability_metrics(asset_id: int, db: Session) -> Dict:
     try:
         # 获取从基准日期（2026-01-05）到今天的所有市场数据
         baseline_date_obj = date.fromisoformat(BASELINE_DATE) if isinstance(BASELINE_DATE, str) else BASELINE_DATE
-        today = get_beijing_time().date()
+        today = season_as_of(get_beijing_time().date())
         
         print(f"[市场数据] [稳健度计算] 查询日期范围: {baseline_date_obj} 至 {today}")
         

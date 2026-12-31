@@ -5,6 +5,7 @@ from datetime import date
 import requests
 from sqlalchemy import text
 from database.config import SessionLocal
+from services.season import SEASON_RESULTS_DIGEST, LOCKED
 
 START, END = date(2026, 1, 5), date(2026, 12, 11)
 # SHA-256 over the 228 date:close pairs independently matched to Wind (aftype=2).
@@ -41,6 +42,8 @@ def verify(code, prices):
 
 
 def run(apply):
+    if apply and SEASON_RESULTS_DIGEST:
+        raise RuntimeError(LOCKED)
     series = {code: fetch(code) for code in EXPECTED}
     with SessionLocal() as db:
         db.execute(text("SET LOCAL lock_timeout = '5s'"))

@@ -22,6 +22,10 @@ from services.ranking import save_rankings, get_or_set_baseline_price, calculate
 from services.storage import upload_avatar_file, delete_avatar, normalize_avatar_url
 from services.asset import AssetService
 from config import MAX_UPLOAD_SIZE, ALLOWED_EXTENSIONS, BASELINE_DATE
+from services.season import (
+    CUTOFF, ORIGIN, season_as_of, market_write_pause, metadata_write_pause,
+    build_candidate, settlement_status, season_closed, history_verified, SEASON_EXPECTED_CORE_COUNT,
+)
 from pydantic import BaseModel, ConfigDict, Field
 
 # 创建路由器
@@ -37,7 +41,7 @@ def get_weekly_ranking_cached(db: Session) -> list:
     now = _time.time()
     if _weekly_ranking_cache is not None:
         cached_at = _weekly_ranking_cache.get("cached_at", 0)
-        if now - cached_at < 3600:  # 1小时
+        if now - cached_at < 3600 and not season_closed(get_beijing_time()):  # 收官后以冻结的最后一周为准
             return _weekly_ranking_cache["data"]
     data = calculate_weekly_rankings(db)
     # 格式化返回（全部），并规范化头像 URL
@@ -784,7 +788,7 @@ async def get_pk_pool_detail(
 
     baseline_date_obj = date.fromisoformat(BASELINE_DATE) if isinstance(BASELINE_DATE, str) else BASELINE_DATE
     start_date_obj = date.fromisoformat(start_date) if start_date else (pool.start_date or baseline_date_obj)
-    end_date_obj = date.fromisoformat(end_date) if end_date else (pool.end_date or date.today())
+    end_date_obj = season_as_of(date.fromisoformat(end_date) if end_date else (pool.end_date or get_beijing_date()))
     if start_date_obj > end_date_obj:
         raise HTTPException(status_code=400, detail="开始时间不能晚于结束时间")
 
@@ -950,7 +954,7 @@ async def get_asset_data(
     if not asset:
         raise HTTPException(status_code=404, detail="资产不存在")
     
-    query = db.query(MarketData).filter(MarketData.asset_id == asset_id)
+    query = db.query(MarketData).filter(MarketData.asset_id == asset_id, MarketData.date <= CUTOFF)
     
     if start_date:
         query = query.filter(MarketData.date >= date.fromisoformat(start_date))
@@ -997,7 +1001,7 @@ async def get_latest_data(asset_id: int, db: Session = Depends(get_db)):
         raise HTTPException(status_code=404, detail="资产不存在")
     
     latest = db.query(MarketData).filter(
-        MarketData.asset_id == asset_id
+        MarketData.asset_id == asset_id, MarketData.date <= CUTOFF
     ).order_by(MarketData.date.desc()).first()
     
     if not latest:
@@ -1215,7 +1219,8 @@ async def trigger_update(
     
     print(f"[API] 解析后的参数: asset_ids={asset_ids} (类型: {type(asset_ids)}), force={force}")
     
-    pause = pause_reason(get_beijing_time())
+    now = get_beijing_time()
+    pause = market_write_pause(now) or pause_reason(now)
     if pause:
         return {"task_id": "", "status": "skipped", "message": pause}
 
@@ -1281,12 +1286,19 @@ async def custom_update_data(
         # 确保日期格式为 YYYY-MM-DD
         target_date = request.target_date.strip()
         # 尝试解析日期以验证格式
-        date.fromisoformat(target_date)
+        parsed_date = date.fromisoformat(target_date)
     except ValueError as e:
         error_msg = f"日期格式错误: {request.target_date}，必须是 YYYY-MM-DD 格式"
         print(f"[API] ✗ {error_msg}")
         raise HTTPException(status_code=422, detail=error_msg)
     
+    pause = market_write_pause(get_beijing_time(), parsed_date)
+    if pause:
+        raise HTTPException(status_code=409, detail=pause)
+    # 收官后避免单点校准直接覆盖最终收盘；仅接受显式全量 12/31 补齐，
+    # 通过调度脚本更新分配记录并一次性保存排名。
+    if get_beijing_time().date() > CUTOFF:
+        raise HTTPException(status_code=409, detail="收官后请使用指定最后交易日的完整补齐任务")
     try:
         result = custom_update_asset_data(
             asset_id=request.asset_id,
@@ -1334,7 +1346,7 @@ async def get_all_assets_chart_data(
     """
     baseline_date_obj = date.fromisoformat(BASELINE_DATE) if isinstance(BASELINE_DATE, str) else BASELINE_DATE
     start_date_obj = date.fromisoformat(start_date) if start_date else baseline_date_obj
-    end_date_obj = date.fromisoformat(end_date) if end_date else date.today()
+    end_date_obj = season_as_of(date.fromisoformat(end_date) if end_date else get_beijing_date())
 
     assets = db.query(Asset).join(User).filter(User.is_active == True, Asset.is_core == True).all()
     if not assets:
@@ -1433,7 +1445,7 @@ async def get_weekly_chart_data(db: Session = Depends(get_db)):
     本接口无缓存，每次请求实时计算。
     """
     baseline_date = get_weekly_baseline_date()
-    today = get_beijing_date()
+    today = season_as_of(get_beijing_date())
     current_monday = today - timedelta(days=today.weekday())
     # 周一到周五全 5 天，无条件保留作为 X 轴
     week_dates = [current_monday + timedelta(days=i) for i in range(5)]
@@ -1519,7 +1531,7 @@ async def get_snapshot_data(db: Session = Depends(get_db)):
     - 关联用户信息 / 股票代码、名称 / 基准价格（2026/01/05 收盘价）
     - 最新收盘价、涨跌幅、总市值、EPS、累计收益、稳健度指标
     """
-    today = get_beijing_date()
+    today = season_as_of(get_beijing_date())
     baseline_date_obj = date.fromisoformat(BASELINE_DATE) if isinstance(BASELINE_DATE, str) else BASELINE_DATE
 
     assets = db.query(Asset).join(User).filter(User.is_active == True, Asset.is_core == True).all()
@@ -1616,11 +1628,14 @@ async def get_rankings(
     # 如果没有指定日期，使用最新排名日期，如果没有排名则使用今天
     if ranking_date:
         target_date = date.fromisoformat(ranking_date)
+        if target_date > CUTOFF:
+            raise HTTPException(status_code=422, detail="日期超出 2026 赛季")
+
     else:
-        latest_ranking = db.query(func.max(Ranking.date)).scalar()
+        latest_ranking = db.query(func.max(Ranking.date)).filter(Ranking.date <= CUTOFF).scalar()
         if not latest_ranking:
             # 如果没有排名数据，返回所有资产和用户的实时数据
-            target_date = date.today()
+            target_date = season_as_of(get_beijing_date())
         else:
             target_date = latest_ranking
     
@@ -1660,7 +1675,7 @@ async def get_rankings(
     # 不再相信 rankings 表里存的快照值。
     # 历史 bug：用户排名 change_rate 曾被错误地存为"用户最强资产涨幅"，
     # 导致龙虎榜与明细表不一致（用户 ID=1 吴斯克为典型案例）。
-    cutoff = target_date if ranking_date else get_beijing_date()
+    cutoff = target_date if ranking_date else season_as_of(get_beijing_date())
     origin = date.fromisoformat(BASELINE_DATE)
     core_ids = {r.asset_id for r in asset_rankings + user_rankings}
     bases = {m.asset_id: m.close_price for m in db.query(MarketData).filter(
@@ -1869,7 +1884,7 @@ async def get_ranking_history(
     db: Session = Depends(get_db)
 ):
     """获取排名历史"""
-    query = db.query(Ranking).join(Asset).filter(Asset.is_core == True)
+    query = db.query(Ranking).join(Asset).filter(Asset.is_core == True, Ranking.date <= CUTOFF)
     
     if asset_id:
         query = query.filter(Ranking.asset_id == asset_id)
@@ -1893,7 +1908,32 @@ async def get_user_ranking_history(
         raise HTTPException(status_code=404, detail="用户不存在")
     
     rankings = db.query(Ranking).join(Asset).filter(
-        Asset.is_core == True, Ranking.user_id == user_id
+        Asset.is_core == True, Ranking.user_id == user_id, Ranking.date <= CUTOFF
     ).order_by(Ranking.date.desc()).limit(limit).all()
     
     return _history_rows(db, rankings)
+
+
+@router.get("/season/2026", tags=["ranking"])
+async def get_season_settlement(db: Session = Depends(get_db)):
+    """No winner until the verified, complete, content-bound result is approved."""
+    now = get_beijing_time()
+    candidate = {"coverage": None, "digest": None, "chart_digest": None}
+    rows = []
+    if season_closed(now):
+        snapshot = await get_snapshot_data(db)
+        charts = await get_all_assets_chart_data(ORIGIN.isoformat(), CUTOFF.isoformat(), db)
+        ranked = await get_rankings(CUTOFF.isoformat(), db)
+        candidate = build_candidate(snapshot, charts, ranked)
+        if settlement_status(candidate, now) == "finalized":
+            rows = ranked["user_rankings"]
+    return {
+        "year": 2026, "start_date": ORIGIN.isoformat(), "end_date": CUTOFF.isoformat(),
+        "state": settlement_status(candidate, now), "rankings": rows,
+        "coverage": candidate["coverage"], "expected": SEASON_EXPECTED_CORE_COUNT,
+        "candidate_digest": candidate["digest"],
+        "chart_digest": candidate["chart_digest"],
+        "history_verified": history_verified(candidate),
+        "market_updates_paused": bool(market_write_pause(now)),
+        "metadata_locked": bool(metadata_write_pause(now)),
+    }

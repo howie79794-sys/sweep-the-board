@@ -1,5 +1,5 @@
 import asyncio
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 import sys
 import unittest
@@ -65,7 +65,7 @@ class HoldingTests(unittest.TestCase):
     def test_snapshot_board_chart_and_history(self):
         engine = create_engine("sqlite://")
         Base.metadata.create_all(engine)
-        with Session(engine) as db, patch.object(routes, "get_beijing_date", return_value=VERIFIED):
+        with Session(engine) as db, patch.object(routes, "get_beijing_date", return_value=VERIFIED), patch("services.season.SEASON_RESULTS_DIGEST", ""), patch("services.ranking.beijing_now", return_value=datetime(2026, 12, 14, 16)):
             for code, base, price in [("SZ300857", 185.73, 130.92), ("SH601877", 28.59, 23.45)]:
                 asset = Asset(code=code, user=User(name=code), asset_type="stock",
                               name=code, market="CN", is_core=True, baseline_date=START,

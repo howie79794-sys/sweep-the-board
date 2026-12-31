@@ -1,4 +1,5 @@
 import { HomeClient, type HomeInitialData } from "@/components/HomeClient"
+import type { SeasonSettlement } from "@/types"
 
 /**
  * 首页：ISR（增量静态再生）
@@ -27,13 +28,14 @@ async function safeFetch<T>(path: string): Promise<T | null> {
 }
 
 export default async function Home() {
-  const [rankings, weeklyRankings, snapshot, allChart, weeklyChart] =
+  const [rankings, weeklyRankings, snapshot, allChart, weeklyChart, season] =
     await Promise.all([
       safeFetch<{ user_rankings: object[] }>("/api/ranking"),
       safeFetch<{ items: any[] }>("/api/ranking/weekly"),
       safeFetch<any[]>("/api/data/snapshot"),
       safeFetch<any[]>("/api/data/charts/all"),
       safeFetch<any[]>("/api/data/charts/weekly"),
+      safeFetch<SeasonSettlement>("/api/season/2026"),
     ])
 
   const initialData: HomeInitialData = {
@@ -44,6 +46,7 @@ export default async function Home() {
     allChart: allChart?.every(series => series.data.every((row: object) => "price_change_rate" in row))
       ? allChart : null,
     weeklyChart,
+    season,
   }
 
   return <HomeClient initialData={initialData} />

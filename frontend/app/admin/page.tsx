@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef } from "react"
 import { userAPI, assetAPI, dataAPI } from "@/lib/api"
-import { invalidateAfterDataUpdate, invalidateUsersAndAssets } from "@/lib/hooks"
+import { invalidateAfterDataUpdate, invalidateUsersAndAssets, useSeason } from "@/lib/hooks"
 import { type User, type Asset } from "@/types"
 import { UserAvatar } from "@/components/UserAvatar"
 import { CustomUpdateModal } from "@/components/CustomUpdateModal"
@@ -10,6 +10,9 @@ import { AdminKeyBar } from "@/components/AdminKeyBar"
 import { cn } from "@/lib/utils"
 
 export default function AdminPage() {
+  const { data: season } = useSeason()
+  const metadataLocked = season?.metadata_locked ?? true
+  const marketLocked = season?.market_updates_paused ?? true
   const [activeTab, setActiveTab] = useState<"users" | "assets" | "data">("users")
   const [users, setUsers] = useState<User[]>([])
   const [assets, setAssets] = useState<Asset[]>([])
@@ -534,6 +537,10 @@ export default function AdminPage() {
         </div>
       )}
 
+      {(metadataLocked || marketLocked) && <div role="status" className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900">
+        2026 年度收官：选手与核心资产名单已锁定。{marketLocked ? "行情更新已暂停，等待新赛季规则。" : "最后交易日的行情仍可完成核验。"}
+      </div>}
+
       {/* 用户管理 */}
       {activeTab === "users" && (
         <div>
@@ -541,7 +548,8 @@ export default function AdminPage() {
             <h2 className="text-2xl font-bold">用户列表</h2>
             <button
               onClick={() => setShowUserDialog(true)}
-              className="px-4 py-2 bg-primary text-primary-foreground rounded hover:bg-primary/90"
+              disabled={metadataLocked}
+              className="px-4 py-2 bg-primary text-primary-foreground rounded hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               添加用户
             </button>
@@ -582,13 +590,13 @@ export default function AdminPage() {
                               accept=".jpg,.jpeg,.png,.webp"
                               onChange={handleAvatarSelect}
                               className="hidden"
-                              disabled={loading || uploadingAvatar}
+                              disabled={metadataLocked || loading || uploadingAvatar}
                             />
                           </label>
                           {selectedAvatarFile && editingUser && (
                             <button
                               onClick={() => handleAvatarUpload(editingUser.id)}
-                              disabled={loading || uploadingAvatar}
+                              disabled={metadataLocked || loading || uploadingAvatar}
                               className="px-4 py-2 bg-primary text-primary-foreground rounded hover:bg-primary/90 disabled:opacity-50 text-sm"
                             >
                               {uploadingAvatar ? "上传中..." : "上传头像"}
@@ -617,7 +625,7 @@ export default function AdminPage() {
                       className="w-full px-3 py-2 border rounded-md"
                       placeholder="请输入用户名"
                       autoFocus
-                      disabled={loading || uploadingAvatar}
+                      disabled={metadataLocked || loading || uploadingAvatar}
                     />
                   </div>
                   
@@ -632,14 +640,14 @@ export default function AdminPage() {
                         clearAvatarSelection()
                       }}
                       className="px-4 py-2 border rounded hover:bg-secondary"
-                      disabled={loading || uploadingAvatar}
+                      disabled={metadataLocked || loading || uploadingAvatar}
                     >
                       取消
                     </button>
                     <button
                       onClick={editingUser ? handleUpdateUser : handleCreateUser}
                       className="px-4 py-2 bg-primary text-primary-foreground rounded hover:bg-primary/90 disabled:opacity-50"
-                      disabled={loading || uploadingAvatar}
+                      disabled={metadataLocked || loading || uploadingAvatar}
                     >
                       {loading || uploadingAvatar
                         ? (editingUser ? "更新中..." : "创建中...")
@@ -674,14 +682,14 @@ export default function AdminPage() {
                     <button
                       onClick={() => handleEditUser(user)}
                       className="px-4 py-2 border rounded hover:bg-secondary disabled:opacity-50"
-                      disabled={loading}
+                      disabled={metadataLocked || loading}
                     >
                       编辑
                     </button>
                     <button
                       onClick={() => handleDeleteUser(user.id)}
                       className="px-4 py-2 border rounded hover:bg-destructive/10 text-destructive disabled:opacity-50"
-                      disabled={loading}
+                      disabled={metadataLocked || loading}
                     >
                       删除
                     </button>
@@ -700,7 +708,8 @@ export default function AdminPage() {
             <h2 className="text-2xl font-bold">资产列表</h2>
             <button
               onClick={() => setShowAssetDialog(true)}
-              className="px-4 py-2 bg-primary text-primary-foreground rounded hover:bg-primary/90"
+              disabled={metadataLocked}
+              className="px-4 py-2 bg-primary text-primary-foreground rounded hover:bg-primary/90 disabled:opacity-50 disabled:cursor-not-allowed"
             >
               添加资产
             </button>
@@ -841,14 +850,14 @@ export default function AdminPage() {
                       <button
                         onClick={() => handleEditAsset(asset)}
                         className="px-4 py-2 border rounded hover:bg-secondary disabled:opacity-50"
-                        disabled={loading}
+                        disabled={metadataLocked || loading}
                       >
                         编辑
                       </button>
                       <button
                         onClick={() => handleDeleteAsset(asset.id)}
                         className="px-4 py-2 border rounded hover:bg-destructive/10 text-destructive disabled:opacity-50"
-                        disabled={loading}
+                        disabled={metadataLocked || loading}
                       >
                         删除
                       </button>
@@ -869,18 +878,19 @@ export default function AdminPage() {
             <div className="border rounded-lg p-6">
               <h3 className="text-lg font-semibold mb-4">数据更新</h3>
               <p className="text-muted-foreground mb-4">
-                从数据源获取最新数据并更新到数据库
+                {marketLocked ? "年度行情已封存，当前不取新价格。" : "从数据源获取最新数据并更新到数据库"}
               </p>
               <div className="space-y-3">
                 <button
                   onClick={handleOpenCustomUpdateModal}
-                  className="px-6 py-3 bg-secondary text-secondary-foreground rounded hover:bg-secondary/90"
+                  disabled={marketLocked}
+                  className="px-6 py-3 bg-secondary text-secondary-foreground rounded hover:bg-secondary/90 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   单点数据校准
                 </button>
                 <button
                   onClick={handleUpdateData}
-                  disabled={updating || loading}
+                  disabled={marketLocked || updating || loading}
                   className="px-6 py-3 bg-primary text-primary-foreground rounded hover:bg-primary/90 disabled:opacity-50 flex items-center gap-2"
                 >
                   {updating && (

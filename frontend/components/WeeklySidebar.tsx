@@ -14,6 +14,7 @@ function getWeeklyTitle(): string {
 
 interface WeeklySidebarProps {
   className?: string
+  archived?: boolean
   /** 当前选中的资产代码，用于高亮 */
   selectedAssetCode?: string | null
   /** 点击榜单项时回调 */
@@ -22,7 +23,7 @@ interface WeeklySidebarProps {
   initialData?: { items: any[] }
 }
 
-export function WeeklySidebar({ className, selectedAssetCode, onSelectAssetCode, initialData }: WeeklySidebarProps) {
+export function WeeklySidebar({ className, selectedAssetCode, onSelectAssetCode, initialData, archived }: WeeklySidebarProps) {
   const { data, error: swrError, isLoading } = useWeeklyRankings(
     { fallbackData: initialData ?? undefined, revalidateOnMount: true, refreshInterval: 300000 }
   )
@@ -47,7 +48,7 @@ export function WeeklySidebar({ className, selectedAssetCode, onSelectAssetCode,
     >
       <div className="p-4">
         <h3 className="text-sm font-semibold text-muted-foreground mb-3">
-          自然周榜单
+          {archived ? "赛季最后一周 · 榜单" : "自然周榜单"}
         </h3>
 
         {loading && (
@@ -103,13 +104,13 @@ export function WeeklySidebar({ className, selectedAssetCode, onSelectAssetCode,
                   {/* 第一名专属标签 */}
                   {isChampion && (
                     <div className="text-xs font-semibold text-amber-600 mb-2">
-                      {getWeeklyTitle()}
+                      {archived ? "最后一周领先" : getWeeklyTitle()}
                     </div>
                   )}
                   {/* 最后一名专属标签 */}
                   {isLastPlace && (
                     <div className="text-xs font-semibold text-slate-600 mb-2">
-                      我是本周小丑
+                      {archived ? "最后一周末位" : "我是本周小丑"}
                     </div>
                   )}
 

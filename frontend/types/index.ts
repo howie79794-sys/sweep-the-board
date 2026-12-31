@@ -173,3 +173,28 @@ export interface PKPoolSnapshot extends HoldingDetails {
   annual_volatility: number | null;
   daily_returns: number[] | null;
 }
+
+export interface SeasonRank extends HoldingDetails {
+  asset_id: number;
+  user_id: number;
+  user_rank: number;
+  change_rate: number;
+  current_price: number;
+  user: User;
+  asset: Asset;
+}
+
+export interface SeasonSettlement {
+  year: number;
+  start_date: string;
+  end_date: string;
+  state: "live" | "pending" | "finalized" | "verification_required";
+  rankings: SeasonRank[];
+  coverage: number | null;
+  expected: number;
+  candidate_digest: string | null;
+  chart_digest: string | null;
+  history_verified: boolean;
+  market_updates_paused: boolean;
+  metadata_locked: boolean;
+}

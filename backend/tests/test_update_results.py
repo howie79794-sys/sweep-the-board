@@ -4,6 +4,8 @@ Load only the function AST to avoid application startup, credentials, and live
 database/market-provider imports. The function bodies are not copied into tests.
 """
 import ast
+import importlib.util
+import sys
 import json
 import logging
 import math
@@ -18,6 +20,12 @@ import pandas as pd
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+sys.path.insert(0, str(ROOT))
+season_spec = importlib.util.spec_from_file_location("season_policy_for_tests", ROOT / "services" / "season.py")
+season_policy = importlib.util.module_from_spec(season_spec)
+season_spec.loader.exec_module(season_policy)
+season_policy.SEASON_RESULTS_DIGEST = ""
 
 
 def load_function(path, name, namespace):
@@ -80,6 +88,7 @@ class AssetFreshnessTests(unittest.TestCase):
             "Session": object, "Dict": dict, "date": date, "timedelta": timedelta,
             "get_beijing_time": lambda: datetime(2026, 11, 10, 16),
             "BASELINE_DATE": self.today, "Asset": self.asset_model, "MarketData": MagicMock(),
+            "market_write_pause": season_policy.market_write_pause, "CUTOFF": season_policy.CUTOFF,
             "sync_events": MagicMock(), "is_trading_hours": lambda: False, "fetch_asset_data": self.provider,
             "live_quote": lambda *args: (None, "pending"),
             "json": json, "math": math, "traceback": MagicMock(), "print": MagicMock(),
@@ -116,6 +125,13 @@ class AssetFreshnessTests(unittest.TestCase):
             market_cap=None, eps_forecast=None, additional_data=None)
         self.update.__globals__["sync_events"].assert_called_once()
         self.assertEqual(self.update.__globals__["sync_events"].call_args.args[-1], self.today)
+
+    def test_postseason_unrequested_fetch_never_calls_provider(self):
+        self.update.__globals__.update(get_beijing_time=lambda: datetime(2027, 1, 4, 16))
+        self.assertFalse(self.update(1, self.db)["success"])
+        self.provider.assert_not_called()
+        self.db.query.assert_not_called()
+        self.db.commit.assert_not_called()
 
     def test_empty_response_does_not_copy_old_price_to_today(self):
         self.provider.return_value = []
@@ -161,7 +177,7 @@ class ScheduledExitTests(unittest.TestCase):
         main = load_function("scripts/update_scheduled.py", "main", {
             "get_beijing_time": lambda: now, "pause_reason": pause or quotes["pause_reason"],
             "latest_closed_session": quotes["latest_closed_session"],
-            "BASELINE_DATE": "2026-01-05", "os": SimpleNamespace(getenv=lambda key, default=None: env.get(key, default)),
+            "BASELINE_DATE": "2026-01-05", "market_write_pause": season_policy.market_write_pause, "os": SimpleNamespace(getenv=lambda key, default=None: env.get(key, default)),
             "SessionLocal": session, "update_all_assets_data": update, "save_rankings": ranks,
             "date": date, "datetime": datetime, "json": json, "logger": MagicMock(spec=logging.Logger),
         })
@@ -191,7 +207,6 @@ class ScheduledExitTests(unittest.TestCase):
     def test_delayed_scheduled_job_targets_prior_close(self):
         for now, target in [(datetime(2026, 12, 22, 1, 40), date(2026, 12, 21)),
                             (datetime(2026, 12, 22, 6, 9), date(2026, 12, 21)),
-                            (datetime(2027, 1, 1, 6, 9), date(2026, 12, 31)),
                             (datetime(2026, 12, 19, 6), date(2026, 12, 18)),
                             (datetime(2026, 10, 8, 6), date(2026, 9, 30)),
                             (datetime(2026, 12, 22, 16), date(2026, 12, 22))]:
@@ -200,6 +215,24 @@ class ScheduledExitTests(unittest.TestCase):
                 self.assertEqual(main(), 0)
                 update.assert_called_once_with(session.return_value, force=False, target_date=target)
                 ranks.assert_called_once_with(target, session.return_value)
+
+    def test_season_pause_does_not_even_open_db_or_fetch_quotes(self):
+        now = datetime(2027, 1, 4, 16)
+        for event in ("schedule", "workflow_dispatch"):
+            main, session, update, ranks = self.make_main(now, event=event)
+            self.assertEqual(main(), 0)
+            session.assert_not_called()
+            update.assert_not_called()
+            ranks.assert_not_called()
+        for invalid in ("2027-01-04", "2026-12-30"):
+            main, session, update, ranks = self.make_main(now, requested=invalid)
+            self.assertEqual(main(), 1)
+            session.assert_not_called()
+            update.assert_not_called()
+        main, _, update, ranks = self.make_main(now, requested="2026-12-31")
+        self.assertEqual(main(), 0)
+        self.assertEqual(update.call_args.kwargs["target_date"], date(2026, 12, 31))
+        self.assertEqual(ranks.call_args.args[0], date(2026, 12, 31))
 
     def test_manual_historical_replay_and_reject_invalid_date(self):
         now = datetime(2026, 12, 22, 16)
